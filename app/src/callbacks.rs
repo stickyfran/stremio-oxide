@@ -101,6 +101,55 @@ pub fn setup_ui_callbacks(
         let navigation = navigation.clone();
         let server_readiness = server_readiness_play.clone();
         move |selection_id| {
+            if let Some(job_id) = selection_id.as_str().strip_prefix("local-download:") {
+                let job_id = job_id.to_owned();
+                let ui_weak = ui_weak.clone();
+                let bridge = native_playback_bridge.clone();
+                let navigation = navigation.clone();
+                tokio::spawn(async move {
+                    if let Ok(job) = crate::downloads::job(&job_id).await {
+                        let watch_id = job.video_id.clone().or_else(|| job.meta_id.clone());
+                        let series_ctx = if job.meta_type.as_deref() == Some("series")
+                            || job.season.is_some()
+                        {
+                            job.meta_id.as_ref().map(|meta_id| {
+                                let s = job.season.unwrap_or(1);
+                                let e = job.episode.unwrap_or(1);
+                                let vid = job
+                                    .video_id
+                                    .clone()
+                                    .unwrap_or_else(|| format!("{meta_id}:{s}:{e}"));
+                                crate::downloads::LocalSeriesPlaybackContext {
+                                    meta_id: meta_id.clone(),
+                                    series_name: job
+                                        .series_name
+                                        .clone()
+                                        .unwrap_or_else(|| job.title.clone()),
+                                    season: s,
+                                    episode: e,
+                                    video_id: vid,
+                                    poster_url: job.poster_url.clone(),
+                                }
+                            })
+                        } else {
+                            None
+                        };
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let (Some(ui), Some(bridge)) = (ui_weak.upgrade(), bridge.as_ref()) {
+                                bridge.play_local_file(
+                                    &ui,
+                                    &navigation,
+                                    &job.destination,
+                                    &job.title,
+                                    watch_id,
+                                    series_ctx,
+                                );
+                            }
+                        });
+                    }
+                });
+                return;
+            }
             let switching_in_player = navigation.is_player_visible();
             tracing::info!(
                 selection_id = %selection_id,

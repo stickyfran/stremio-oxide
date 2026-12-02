@@ -1744,6 +1744,7 @@ pub fn sync(
                     is_scheduled,
                     progress,
                     can_play: false,
+                    is_downloaded: false,
                 });
             }
         }

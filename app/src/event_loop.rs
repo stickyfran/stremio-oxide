@@ -614,8 +614,15 @@ pub fn start_event_loop(
                         false
                     };
                     let details_sync_needed = (meta_details_changed || force_details_reset) && details_projection_changed;
+                    let player_meta_id = navigation.is_player_visible().then(|| {
+                        model
+                            .meta_details
+                            .selected
+                            .as_ref()
+                            .map(|selected| selected.meta_path.id.clone())
+                    }).flatten();
                     let details_stream_sync_needed =
-                        meta_details_changed && details_route_id.is_some();
+                        meta_details_changed && (details_route_id.is_some() || player_meta_id.is_some());
                     let details_library_sync_needed =
                         details_context_changed && details_route_id.is_some();
                     let settings_sync_needed = first_render
@@ -841,11 +848,25 @@ pub fn start_event_loop(
                         )
                     });
 
+                    let local_series_details = (meta_details_changed
+                        && navigation.is_player_visible()
+                        && player_meta_id.as_deref().is_some_and(|id| {
+                            native_playback_bridge
+                                .as_ref()
+                                .is_some_and(|b| b.has_active_local_series(id))
+                        }))
+                    .then(|| (model.meta_details.clone(), model.ctx.streams.clone()));
+
                     drop(_clone_span);
                     // Drop the model guard before invoking event loop
                     drop(model);
                     let calendar_refresh_started = calendar_context_refresh_needed
                         && models::calendar::ensure_loaded(&runtime);
+                    if let (Some(playback), Some((details, streams))) =
+                        (&native_playback_bridge, local_series_details.as_ref())
+                    {
+                        playback.sync_local_series_from_meta_details(details, streams, &ui_weak);
+                    }
                     if let (Some(playback), Some((player, streams, addon_names))) =
                         (&native_playback_bridge, player_cloned.as_ref())
                         && navigation.is_player_visible()
@@ -1035,6 +1056,11 @@ pub fn start_event_loop(
                                 details_route_id.as_ref().is_some_and(|id| {
                                     navigation_for_sync.details_presentation(id).is_some()
                                 });
+                            let stream_patch_allowed = details_patch_allowed
+                                || (navigation_for_sync.is_player_visible()
+                                    && player_meta_id.is_some());
+                            let active_stream_route_id =
+                                details_route_id.clone().or_else(|| player_meta_id.clone());
 
                             if details_library_sync_needed && details_patch_allowed {
                                 ui.set_detail_is_in_library(details_is_in_library);
@@ -1051,11 +1077,11 @@ pub fn start_event_loop(
                             }
 
                             // Sync stream links only for the route that requested them.
-                            if details_stream_sync_needed && details_patch_allowed {
+                            if details_stream_sync_needed && stream_patch_allowed {
                                 if let Ok(mut last_id_guard) = last_details_id_clone.lock()
-                                    && *last_id_guard != details_route_id
+                                    && *last_id_guard != active_stream_route_id
                                 {
-                                    *last_id_guard = details_route_id.clone();
+                                    *last_id_guard = active_stream_route_id;
                                     if let Ok(mut fingerprint) =
                                         last_stream_fingerprint_clone.lock()
                                     {

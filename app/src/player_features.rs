@@ -211,16 +211,38 @@ impl PipController {
         window.set_title("Stremio Oxide - PiP");
 
         let config = crate::config::load_config();
-        let target_size = if let Some((w, h)) = config.pip_size
+        let (base_w, base_h) = if let Some((w, h)) = config.pip_size
             && w >= 120.0
             && h >= 68.0
         {
-            PhysicalSize::new(w.round() as u32, h.round() as u32)
+            (w.round() as u32, h.round() as u32)
         } else {
-            PhysicalSize::new(PIP_WIDTH, PIP_HEIGHT)
+            (PIP_WIDTH, PIP_HEIGHT)
         };
+        let (max_w, max_h) = window
+            .current_monitor()
+            .map(|m| {
+                (
+                    Some((m.size().width as f32 * 0.8).round() as u32),
+                    Some((m.size().height as f32 * 0.8).round() as u32),
+                )
+            })
+            .unwrap_or((None, None));
+        let (target_w, target_h) = crate::pip_aspect::clamp_size_to_aspect(
+            base_w,
+            base_h,
+            None,
+            crate::pip_aspect::MIN_W,
+            crate::pip_aspect::MIN_H,
+            max_w,
+            max_h,
+        );
+        let target_size = PhysicalSize::new(target_w, target_h);
 
-        window.set_min_inner_size(Some(PhysicalSize::new(120, 68)));
+        window.set_min_inner_size(Some(PhysicalSize::new(
+            crate::pip_aspect::MIN_W,
+            crate::pip_aspect::MIN_H,
+        )));
         window.set_fullscreen(None);
         window.set_maximized(false);
         window.set_decorations(false);
@@ -234,7 +256,10 @@ impl PipController {
 
         #[cfg(target_os = "linux")]
         {
-            enforce_kwin_pip_keep_above(config.pip_position, config.pip_size);
+            enforce_kwin_pip_keep_above(
+                config.pip_position,
+                Some((target_size.width as f32, target_size.height as f32)),
+            );
         }
 
         if let Some(monitor) = window.current_monitor() {

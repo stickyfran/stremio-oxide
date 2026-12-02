@@ -214,13 +214,118 @@ pub async fn mark_video_watched(video_id: &str, watched: bool) {
         .await;
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct WatchState {
-    watched: bool,
-    progress: f32,
+#[derive(Clone, Debug)]
+pub struct LocalSeriesPlaybackContext {
+    pub meta_id: String,
+    pub series_name: String,
+    pub season: i32,
+    pub episode: i32,
+    pub video_id: String,
+    pub poster_url: Option<String>,
 }
 
-async fn watched_states() -> std::collections::HashMap<String, WatchState> {
+static COMPLETED_VIDEO_JOBS_CACHE: std::sync::OnceLock<std::sync::RwLock<Vec<DownloadJob>>> =
+    std::sync::OnceLock::new();
+
+fn update_completed_jobs_cache(jobs: &[DownloadJob]) {
+    let completed: Vec<DownloadJob> = jobs
+        .iter()
+        .filter(|j| j.state == DownloadState::Completed && j.kind == "video")
+        .cloned()
+        .collect();
+    let lock = COMPLETED_VIDEO_JOBS_CACHE.get_or_init(|| std::sync::RwLock::new(Vec::new()));
+    if let Ok(mut guard) = lock.write() {
+        *guard = completed;
+    }
+}
+
+fn parse_season_episode_from_video_id(video_id: &str) -> Option<(i32, i32)> {
+    let mut parts = video_id.rsplit(':');
+    let ep: i32 = parts.next()?.parse().ok()?;
+    let season: i32 = parts.next()?.parse().ok()?;
+    Some((season, ep))
+}
+
+fn job_matches_episode(job: &DownloadJob, meta_id: Option<&str>, video_id: &str) -> bool {
+    if job.state != DownloadState::Completed || job.kind != "video" {
+        return false;
+    }
+    if job.video_id.as_deref() == Some(video_id) {
+        return true;
+    }
+    if let (Some(expected_meta), Some((s, e))) = (meta_id, parse_season_episode_from_video_id(video_id)) {
+        return job.meta_id.as_deref() == Some(expected_meta)
+            && job.season == Some(s)
+            && job.episode == Some(e);
+    }
+    false
+}
+
+pub fn cached_completed_job_for_video(meta_id: Option<&str>, video_id: &str) -> Option<DownloadJob> {
+    let lock = COMPLETED_VIDEO_JOBS_CACHE.get()?;
+    let guard = lock.read().ok()?;
+    guard
+        .iter()
+        .find(|j| job_matches_episode(j, meta_id, video_id) && j.destination.is_file())
+        .cloned()
+}
+
+pub fn cached_completed_series_jobs(meta_id: &str) -> Vec<DownloadJob> {
+    let Some(lock) = COMPLETED_VIDEO_JOBS_CACHE.get() else {
+        return Vec::new();
+    };
+    let Ok(guard) = lock.read() else {
+        return Vec::new();
+    };
+    guard
+        .iter()
+        .filter(|j| j.meta_id.as_deref() == Some(meta_id) && j.destination.is_file())
+        .cloned()
+        .collect()
+}
+
+pub async fn completed_series_jobs(meta_id: &str) -> Vec<DownloadJob> {
+    let profile_id = crate::profiles::active_profile_id()
+        .await
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|_| "default".to_string());
+    let jobs = list_jobs(&profile_id).await.unwrap_or_default();
+    update_completed_jobs_cache(&jobs);
+    jobs.into_iter()
+        .filter(|j| {
+            j.meta_id.as_deref() == Some(meta_id)
+                && j.state == DownloadState::Completed
+                && j.kind == "video"
+                && j.destination.is_file()
+        })
+        .collect()
+}
+
+pub async fn find_completed_episode_job(
+    meta_id: Option<&str>,
+    video_id: &str,
+) -> Option<DownloadJob> {
+    let profile_id = crate::profiles::active_profile_id()
+        .await
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|_| "default".to_string());
+    let jobs = list_jobs(&profile_id).await.unwrap_or_default();
+    update_completed_jobs_cache(&jobs);
+    jobs.into_iter()
+        .find(|j| job_matches_episode(j, meta_id, video_id) && j.destination.is_file())
+}
+
+pub fn format_job_size(job: &DownloadJob) -> String {
+    format_bytes(job.bytes_total.unwrap_or(job.bytes_downloaded))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WatchState {
+    pub watched: bool,
+    pub progress: f32,
+}
+
+pub(crate) async fn watched_states() -> std::collections::HashMap<String, WatchState> {
     let mut states = std::collections::HashMap::new();
     let Ok(conn) = crate::db::get_conn().await else {
         return states;
@@ -697,6 +802,7 @@ pub fn setup_ui_callbacks(
             tokio::spawn(async move {
                 let profile_id = crate::profiles::active_profile_id().await.map(|p| p.as_str().to_string()).unwrap_or_else(|_| "default".to_string());
                 let jobs = list_jobs(&profile_id).await.unwrap_or_default();
+                update_completed_jobs_cache(&jobs);
                 let job = jobs.iter().find(|j| j.id == target_id && j.state == DownloadState::Completed && j.kind == "video")
                     .or_else(|| {
                         jobs.iter()
@@ -707,6 +813,26 @@ pub fn setup_ui_callbacks(
                     let dest = job.destination.clone();
                     let title = job.title.clone();
                     let watch_id = job.video_id.clone().or_else(|| job.meta_id.clone());
+                    let series_ctx = if job.meta_type.as_deref() == Some("series") || job.season.is_some() {
+                        job.meta_id.as_ref().map(|meta_id| {
+                            let s = job.season.unwrap_or(1);
+                            let e = job.episode.unwrap_or(1);
+                            let vid = job
+                                .video_id
+                                .clone()
+                                .unwrap_or_else(|| format!("{meta_id}:{s}:{e}"));
+                            LocalSeriesPlaybackContext {
+                                meta_id: meta_id.clone(),
+                                series_name: job.series_name.clone().unwrap_or_else(|| job.title.clone()),
+                                season: s,
+                                episode: e,
+                                video_id: vid,
+                                poster_url: job.poster_url.clone(),
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     let _ = slint::invoke_from_event_loop(move || {
                         if let (Some(ui), Some(playback)) = (weak.upgrade(), playback) {
                             playback.play_local_file(
@@ -715,6 +841,7 @@ pub fn setup_ui_callbacks(
                                 &dest,
                                 &title,
                                 watch_id,
+                                series_ctx,
                             );
                         }
                     });
@@ -1213,6 +1340,7 @@ pub async fn project_active_profile_with_manager(
 
     let (items, disk_text, error, activity) = match result {
         Ok(all_jobs) => {
+            update_completed_jobs_cache(&all_jobs);
             let used_bytes: u64 = all_jobs.iter().map(|j| j.bytes_downloaded).sum();
             let disk_usage = if limit_gb > 0 {
                 format!(

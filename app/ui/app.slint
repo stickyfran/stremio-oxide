@@ -818,6 +818,7 @@ export component MainWindow inherits Window {
     in-out property <bool> player-hdr-passthrough-available: false;
     in-out property <bool> player-hdr-plane-active: false;
     in-out property <bool> player-pip-active: false;
+    in-out property <int> player-pip-cursor-left-nonce: 0;
     in-out property <string> player-video-format: "";
     in-out property <string> player-audio-format: "";
     in-out property <string> player-file-format: "";
@@ -1203,6 +1204,10 @@ export component MainWindow inherits Window {
     callback player-reveal-last-capture();
     callback player-cycle-hdr-mode();
     callback player-toggle-pip();
+    callback player-pip-cursor-left();
+    player-pip-cursor-left => {
+        root.player-pip-cursor-left-nonce += 1;
+    }
     callback player-start-pip-drag();
     callback player-start-pip-resize(int);
     callback player-scale-pip(float);
@@ -2800,6 +2805,7 @@ export component MainWindow inherits Window {
             hdr-passthrough-available: player-hdr-passthrough-available;
             hdr-plane-active: player-hdr-plane-active;
             pip-active: player-pip-active;
+            pip-cursor-left-nonce: player-pip-cursor-left-nonce;
             video-format: player-video-format;
             audio-format: player-audio-format;
             file-format: player-file-format;

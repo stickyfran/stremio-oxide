@@ -401,8 +401,10 @@ export component EpisodeRow inherits Rectangle {
     in property <bool> blur-spoiler: false;
     in property <bool> selected-row: false;
     in property <bool> can-play: false;
+    in property <bool> is-downloaded: false;
     callback selected;
     callback play;
+    callback show-sources;
     callback toggle-watched;
     callback toggle-season-watched;
     callback context-requested;
@@ -548,18 +550,36 @@ export component EpisodeRow inherits Rectangle {
                 overflow: elide;
             }
 
-            badges := Rectangle {
+            badges := HorizontalLayout {
                 x: parent.width - self.width;
                 y: 3.2 * root.unit;
-                width: (root.upcoming && !root.watched ? 6.5 * root.unit : 0px)
-                    + (root.watched ? 7.5 * root.unit : 0px)
-                    + (root.upcoming && root.watched ? 0.5 * root.unit : 0px);
                 height: 1.6 * root.unit;
-                background: transparent;
+                spacing: 0.4 * root.unit;
+                alignment: end;
+
+                if (root.is-downloaded) : Rectangle {
+                    height: parent.height;
+                    border-radius: 0.3 * root.unit;
+                    background: #10b981.with-alpha(0.22);
+                    border-width: 1px;
+                    border-color: #10b981.with-alpha(0.45);
+
+                    HorizontalLayout {
+                        padding-left: 0.45 * root.unit;
+                        padding-right: 0.45 * root.unit;
+                        alignment: center;
+
+                        Text {
+                            text: @tr("DOWNLOADED" => "Descargado");
+                            color: #34d399;
+                            font-size: 0.76 * root.unit;
+                            font-weight: 750;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
 
                 if (root.upcoming && !root.watched) : Rectangle {
-                    x: 0px;
-                    y: 0px;
                     width: 6.5 * root.unit;
                     height: parent.height;
                     border-radius: 0.3 * root.unit;
@@ -579,8 +599,6 @@ export component EpisodeRow inherits Rectangle {
                 }
 
                 if (root.watched) : watched-button := ButtonSurface {
-                    x: parent.width - self.width;
-                    y: 0px;
                     width: 7.5 * root.unit;
                     height: parent.height;
                     border-radius: 0.3 * root.unit;
@@ -658,6 +676,10 @@ export component EpisodeRow inherits Rectangle {
                         root.selected();
                     }
                 }
+            }
+            if (root.is-downloaded || root.can-play) : MenuItem {
+                title: @tr("SOURCES_FOR_EPISODE" => "Fuentes del capítulo");
+                activated => { root.show-sources(); }
             }
             MenuItem {
                 title: root.watched

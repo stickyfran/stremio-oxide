@@ -402,6 +402,37 @@ impl PlaybackSelections {
                 .unwrap_or(usize::MAX)
         });
 
+        if let Some(selected) = details.selected.as_ref()
+            && let Some(video_id) = selected.stream_path.as_ref().map(|p| p.id.as_str())
+            && let Some(dl_job) =
+                crate::downloads::cached_completed_job_for_video(Some(&selected.meta_path.id), video_id)
+        {
+            let size_label = crate::downloads::format_job_size(&dl_job);
+            views.insert(
+                0,
+                StreamSelectionView {
+                    id: format!("local-download:{}", dl_job.id),
+                    name: "Descargado".to_owned(),
+                    description: format!("{} · {}", dl_job.filename, size_label),
+                    provider: "Local".to_owned(),
+                    title: dl_job.title.clone(),
+                    resolution_label: "LOCAL".to_owned(),
+                    debrid_badge: "Descargado".to_owned(),
+                    is_debrid_cached: true,
+                    is_debrid_uncached: false,
+                    source_badge: "Archivo local".to_owned(),
+                    size_label,
+                    seeders_label: String::new(),
+                    tech_summary: dl_job.filename,
+                    thumbnail: None,
+                    progress: 0.0,
+                    score: 10_000,
+                    score_reasons: Vec::new(),
+                    filtered: false,
+                },
+            );
+        }
+
         match self.entries.write() {
             Ok(mut entries) => *entries = next_entries,
             Err(poisoned) => *poisoned.into_inner() = next_entries,

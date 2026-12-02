@@ -1,5 +1,6 @@
 use crate::{AppModel, AppModelField, MainWindow};
 use core_env::DesktopEnv;
+use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::{
     cell::Cell,
@@ -101,28 +102,77 @@ pub fn install(ui: &MainWindow, runtime: Arc<Runtime<DesktopEnv, AppModel>>) {
     let installed_at = Instant::now();
     let last_focus_sync = Cell::new(Instant::now());
     let last_geometry_save = Cell::new(Instant::now());
+    let last_pip_size: Cell<Option<(u32, u32)>> = Cell::new(None);
+    let ui_weak = ui.as_weak();
     crate::window_hooks::register(ui, move |window, event| {
+        let is_pip_active = ui_weak
+            .upgrade()
+            .is_some_and(|ui| ui.get_player_pip_active());
         match event {
+            winit::event::WindowEvent::CursorLeft { .. } if is_pip_active => {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_player_pip_cursor_left();
+                }
+            }
             winit::event::WindowEvent::Focused(true)
                 if last_focus_sync.get().elapsed() >= FOCUS_SYNC_DEBOUNCE =>
             {
                 last_focus_sync.set(Instant::now());
                 dispatch_focus_sync(&runtime);
             }
-            winit::event::WindowEvent::Resized(_) => {
-                if installed_at.elapsed() >= Duration::from_secs(1)
-                    && last_geometry_save.get().elapsed() >= GEOMETRY_SAVE_DEBOUNCE
-                {
-                    last_geometry_save.set(Instant::now());
-                    persist_window_geometry(window);
+            winit::event::WindowEvent::Resized(new_size) => {
+                if is_pip_active {
+                    #[cfg(not(target_os = "windows"))]
+                    if new_size.width > 0 && new_size.height > 0 {
+                        if !crate::pip_aspect::matches_aspect(new_size.width, new_size.height) {
+                            let (max_w, max_h) = window
+                                .with_winit_window(|w| {
+                                    w.current_monitor().map(|m| {
+                                        (
+                                            Some((m.size().width as f32 * 0.8).round() as u32),
+                                            Some((m.size().height as f32 * 0.8).round() as u32),
+                                        )
+                                    })
+                                })
+                                .flatten()
+                                .unwrap_or((None, None));
+                            let (target_w, target_h) = crate::pip_aspect::clamp_size_to_aspect(
+                                new_size.width,
+                                new_size.height,
+                                last_pip_size.get(),
+                                crate::pip_aspect::MIN_W,
+                                crate::pip_aspect::MIN_H,
+                                max_w,
+                                max_h,
+                            );
+                            if target_w != new_size.width || target_h != new_size.height {
+                                last_pip_size.set(Some((target_w, target_h)));
+                                window.set_size(slint::PhysicalSize::new(target_w, target_h));
+                                return EventResult::PreventDefault;
+                            }
+                        }
+                        last_pip_size.set(Some((new_size.width, new_size.height)));
+                    }
+                    #[cfg(target_os = "windows")]
+                    {
+                        last_pip_size.set(Some((new_size.width, new_size.height)));
+                    }
+                } else {
+                    last_pip_size.set(None);
+                    if installed_at.elapsed() >= Duration::from_secs(1)
+                        && last_geometry_save.get().elapsed() >= GEOMETRY_SAVE_DEBOUNCE
+                    {
+                        last_geometry_save.set(Instant::now());
+                        persist_window_geometry(window);
+                    }
                 }
             }
-            winit::event::WindowEvent::Focused(false) => {
+            winit::event::WindowEvent::Focused(false) if !is_pip_active => {
                 if installed_at.elapsed() >= Duration::from_secs(1) {
                     persist_window_geometry(window);
                 }
             }
-            winit::event::WindowEvent::CloseRequested => {
+            winit::event::WindowEvent::CloseRequested if !is_pip_active => {
                 persist_window_geometry(window);
             }
             winit::event::WindowEvent::DroppedFile(path) if is_torrent(path) => {

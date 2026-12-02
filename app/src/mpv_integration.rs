@@ -424,6 +424,8 @@ struct SessionState {
     /// (video_id, url) of a local download being played, used to mark it as
     /// watched when playback reaches the end.
     local_watch_target: Option<(String, String)>,
+    /// Series context when playing a downloaded series episode locally.
+    local_series: Option<crate::downloads::LocalSeriesPlaybackContext>,
 }
 
 impl SessionState {
@@ -539,6 +541,7 @@ struct PlayerEpisodeProjection {
     is_scheduled: bool,
     progress: f32,
     can_play: bool,
+    is_downloaded: bool,
 }
 
 struct PlayerEpisodeSelectorProjection {
@@ -637,24 +640,65 @@ fn player_episode_selector_projection(
         .content
         .as_ref()
         .and_then(Loadable::ready)?;
+    let active_video_id = selected_player_video_id(player);
+    let selected_season = player
+        .series_info
+        .as_ref()
+        .map(|info| info.season as i32);
+    build_episode_selector_projection(
+        meta_item,
+        streams,
+        player.next_video.as_ref(),
+        player.watched.as_ref(),
+        player.library_item.as_ref(),
+        active_video_id,
+        selected_season,
+        requested_season,
+    )
+}
+
+fn find_next_video_in_meta<'a>(
+    meta_item: &'a stremio_core::types::resource::MetaItem,
+    active_video_id: &str,
+) -> Option<&'a stremio_core::types::resource::Video> {
+    let mut ordered: Vec<&stremio_core::types::resource::Video> = meta_item
+        .videos
+        .iter()
+        .filter(|v| v.series_info.is_some())
+        .collect();
+    ordered.sort_by_key(|v| {
+        let info = v.series_info.as_ref().unwrap();
+        let s = if info.season == 0 { u32::MAX } else { info.season };
+        (s, info.episode)
+    });
+    let pos = ordered.iter().position(|v| v.id == active_video_id)?;
+    ordered.get(pos + 1).copied()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_episode_selector_projection(
+    meta_item: &stremio_core::types::resource::MetaItem,
+    streams: &StreamsBucket,
+    next_video: Option<&stremio_core::types::resource::Video>,
+    watched: Option<&stremio_core::types::watched_bitfield::WatchedBitField>,
+    library_item: Option<&stremio_core::types::library::LibraryItem>,
+    active_video_id: String,
+    selected_season: Option<i32>,
+    requested_season: Option<i32>,
+) -> Option<PlayerEpisodeSelectorProjection> {
     let seasons = crate::models::details::ordered_series_seasons(meta_item);
     if seasons.is_empty() {
         return None;
     }
 
-    let active_video_id = selected_player_video_id(player);
-    let selected_season = player
-        .series_info
-        .as_ref()
-        .map(|info| info.season as i32)
-        .or_else(|| {
-            meta_item
-                .videos
-                .iter()
-                .find(|video| video.id == active_video_id)
-                .and_then(|video| video.series_info.as_ref())
-                .map(|info| info.season as i32)
-        });
+    let selected_season = selected_season.or_else(|| {
+        meta_item
+            .videos
+            .iter()
+            .find(|video| video.id == active_video_id)
+            .and_then(|video| video.series_info.as_ref())
+            .map(|info| info.season as i32)
+    });
     let active_season = requested_season
         .filter(|season| seasons.contains(season))
         .or_else(|| selected_season.filter(|season| seasons.contains(season)))
@@ -662,6 +706,7 @@ fn player_episode_selector_projection(
     let videos = crate::models::details::series_videos(meta_item, active_season);
     let is_scheduled = meta_item.preview.behavior_hints.has_scheduled_videos;
     let now = chrono::Utc::now();
+    let computed_next = next_video.or_else(|| find_next_video_in_meta(meta_item, &active_video_id));
     let mut fingerprint = Fingerprint::new();
     fingerprint.str(&meta_item.preview.id);
     fingerprint.usize(seasons.len());
@@ -670,10 +715,8 @@ fn player_episode_selector_projection(
     }
     fingerprint.u64(active_season as u64);
     fingerprint.str(&active_video_id);
-    fingerprint.bool(player.next_video.is_some());
-    let next_episode_title = player
-        .next_video
-        .as_ref()
+    fingerprint.bool(computed_next.is_some());
+    let next_episode_title = computed_next
         .map(|video| {
             let base_title = if video.title.is_empty() {
                 format!(
@@ -690,9 +733,7 @@ fn player_episode_selector_projection(
             }
         })
         .unwrap_or_default();
-    let next_episode_thumbnail_url = player
-        .next_video
-        .as_ref()
+    let next_episode_thumbnail_url = computed_next
         .and_then(|video| video.thumbnail.clone())
         .or_else(|| meta_item.preview.poster.as_ref().map(ToString::to_string))
         .unwrap_or_default();
@@ -740,21 +781,23 @@ fn player_episode_selector_projection(
                     .released
                     .map(|released| released > now)
                     .unwrap_or(false);
-            let is_watched = player
-                .watched
-                .as_ref()
+            let is_watched = watched
                 .map(|watched| watched.get_video(&video.id))
                 .unwrap_or_default();
-            let progress = player
-                .library_item
-                .as_ref()
+            let progress = library_item
                 .filter(|item| item.state.video_id.as_deref() == Some(video.id.as_str()))
                 .map(|item| item.progress() as f32)
                 .unwrap_or_default();
-            let can_play = streams.items.contains_key(&StreamsItemKey {
-                meta_id: meta_item.preview.id.clone(),
-                video_id: video.id.clone(),
-            });
+            let is_downloaded = crate::downloads::cached_completed_job_for_video(
+                Some(&meta_item.preview.id),
+                &video.id,
+            )
+            .is_some();
+            let can_play = is_downloaded
+                || streams.items.contains_key(&StreamsItemKey {
+                    meta_id: meta_item.preview.id.clone(),
+                    video_id: video.id.clone(),
+                });
 
             fingerprint.str(&video.id);
             fingerprint.str(&video.title);
@@ -765,6 +808,7 @@ fn player_episode_selector_projection(
             fingerprint.bool(is_watched);
             fingerprint.bool(is_scheduled);
             fingerprint.bool(can_play);
+            fingerprint.bool(is_downloaded);
 
             PlayerEpisodeProjection {
                 id: video.id.clone(),
@@ -779,6 +823,7 @@ fn player_episode_selector_projection(
                 is_scheduled,
                 progress,
                 can_play,
+                is_downloaded,
             }
         })
         .collect::<Vec<_>>();
@@ -796,7 +841,7 @@ fn player_episode_selector_projection(
         active_season,
         active_episode_idx,
         active_video_id,
-        has_next_episode: player.next_video.is_some(),
+        has_next_episode: computed_next.is_some(),
         next_episode_title,
         next_episode_thumbnail_url,
         series_name,
@@ -842,6 +887,7 @@ fn apply_player_episode_selector(
                 is_scheduled: episode.is_scheduled,
                 progress: episode.progress,
                 can_play: episode.can_play,
+                is_downloaded: episode.is_downloaded,
             }
         })
         .collect::<Vec<_>>();
@@ -1320,6 +1366,80 @@ impl NativePlaybackBridge {
             .cloned()
     }
 
+    pub fn has_active_local_series(&self, meta_id: &str) -> bool {
+        lock_session(&self.session)
+            .local_series
+            .as_ref()
+            .is_some_and(|ctx| ctx.meta_id == meta_id)
+    }
+
+    pub fn sync_local_series_from_meta_details(
+        &self,
+        details: &stremio_core::models::meta_details::MetaDetails,
+        streams: &StreamsBucket,
+        ui_weak: &slint::Weak<MainWindow>,
+    ) {
+        let local_ctx = lock_session(&self.session).local_series.clone();
+        let Some(ctx) = local_ctx else {
+            return;
+        };
+        let Some(meta_item) = details.meta_items.iter().find_map(|r| match &r.content {
+            Some(Loadable::Ready(item)) if item.preview.id == ctx.meta_id => Some(item),
+            _ => None,
+        }) else {
+            return;
+        };
+        let requested_season = lock_session(&self.session).episode_selector_season;
+        let library_item = self
+            .core
+            .model()
+            .ok()
+            .and_then(|m| m.ctx.library.items.get(&ctx.meta_id).cloned());
+        let watched = library_item.as_ref().map(|item| {
+            let videos = meta_item.videos.iter().cloned().collect::<Vec<_>>();
+            item.state.watched_bitfield(&videos)
+        });
+        let Some(projection) = build_episode_selector_projection(
+            meta_item,
+            streams,
+            None,
+            watched.as_ref(),
+            library_item.as_ref(),
+            ctx.video_id.clone(),
+            Some(ctx.season),
+            requested_season,
+        ) else {
+            return;
+        };
+
+        {
+            let mut session = lock_session(&self.session);
+            session.episode_selector_season = Some(projection.active_season);
+            if session.episode_selector_fingerprint == Some(projection.fingerprint) {
+                return;
+            }
+            session.episode_selector_fingerprint = Some(projection.fingerprint);
+        }
+
+        let ui_weak_clone = ui_weak.clone();
+        let session = self.session.clone();
+        let expected_meta_id = projection.meta_id.clone();
+        let expected_season = projection.active_season;
+        let expected_video_id = projection.active_video_id.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let is_current = {
+                let session = lock_session(&session);
+                session.episode_selector_meta_id.as_deref() == Some(expected_meta_id.as_str())
+                    && session.episode_selector_video_id.as_deref()
+                        == Some(expected_video_id.as_str())
+                    && session.episode_selector_season == Some(expected_season)
+            };
+            if is_current && let Some(ui) = ui_weak_clone.upgrade() {
+                apply_player_episode_selector(&ui, &ui_weak_clone, projection);
+            }
+        });
+    }
+
     pub fn play_local_file(
         &self,
         ui: &MainWindow,
@@ -1327,6 +1447,7 @@ impl NativePlaybackBridge {
         path: &std::path::Path,
         title: &str,
         watch_video_id: Option<String>,
+        series_ctx: Option<crate::downloads::LocalSeriesPlaybackContext>,
     ) {
         let Some(url) = path.to_str().map(ToOwned::to_owned) else {
             ui.set_error_message("The local media path is not valid Unicode.".into());
@@ -1353,17 +1474,33 @@ impl NativePlaybackBridge {
             session.local_watch_target = watch_video_id
                 .as_ref()
                 .map(|id| (id.clone(), url.clone()));
+            session.local_series = series_ctx.clone();
             session.load_requested_at = Some(Instant::now());
             session.recovery.reset_for_source();
-            session.episode_selector_meta_id = None;
-            session.episode_selector_video_id = None;
-            session.episode_selector_fingerprint = None;
+            if let Some(ref ctx) = series_ctx {
+                session.episode_selector_meta_id = Some(ctx.meta_id.clone());
+                session.episode_selector_video_id = Some(ctx.video_id.clone());
+                session.episode_selector_season = Some(ctx.season);
+                session.episode_selector_fingerprint = None;
+            } else {
+                session.episode_selector_meta_id = None;
+                session.episode_selector_video_id = None;
+                session.episode_selector_fingerprint = None;
+            }
             session.playback_generation
         };
         navigation.dispatch_and_project(ui, NavigationIntent::OpenPlayer);
         ui.set_player_title(title.into());
-        ui.set_player_stream_name("Local media".into());
-        ui.set_player_is_series(false);
+        ui.set_player_stream_name("Descargado (Local)".into());
+        ui.set_player_show_episode_streams(false);
+        if let Some(ref ctx) = series_ctx {
+            ui.set_player_is_series(true);
+            ui.set_player_series_name(ctx.series_name.as_str().into());
+            ui.set_player_active_season(ctx.season);
+            ui.set_player_active_video_id(ctx.video_id.as_str().into());
+        } else {
+            clear_player_episode_selector(ui);
+        }
         ui.set_player_loading(true);
         ui.set_player_error("".into());
         ui.set_player_video_frame(slint::Image::default());
@@ -1379,6 +1516,136 @@ impl NativePlaybackBridge {
             start_at: None,
             generation,
         }));
+
+        if let Some(ctx) = series_ctx {
+            let core = self.core.clone();
+            let ui_weak = ui.as_weak();
+            let session = self.session.clone();
+            let bridge = self.clone();
+            self.runtime_handle.spawn(async move {
+                let jobs = crate::downloads::completed_series_jobs(&ctx.meta_id).await;
+                let watch_states = crate::downloads::watched_states().await;
+                let client = reqwest::Client::new();
+                let all_eps =
+                    crate::downloads::get_series_all_episodes(&client, &ctx.meta_id, &jobs).await;
+
+                // Check if Core already has full MetaDetails ready; if so, use it,
+                // otherwise populate immediately from cached/downloaded episodes and
+                // request MetaDetails from Core for full metadata & online sources.
+                let core_ready = core.model().ok().and_then(|model| {
+                    let has_meta = model.meta_details.meta_items.iter().any(|r| {
+                        matches!(&r.content, Some(Loadable::Ready(item)) if item.preview.id == ctx.meta_id)
+                    });
+                    has_meta.then(|| (model.meta_details.clone(), model.ctx.streams.clone()))
+                });
+
+                if let Some((details, streams)) = core_ready {
+                    bridge.sync_local_series_from_meta_details(&details, &streams, &ui_weak);
+                } else if !all_eps.is_empty() {
+                    let mut seasons: Vec<i32> = all_eps.iter().map(|e| e.season).collect();
+                    seasons.sort_unstable_by_key(|s| if *s == 0 { i32::MAX } else { *s });
+                    seasons.dedup();
+                    let active_season = lock_session(&session)
+                        .episode_selector_season
+                        .filter(|s| seasons.contains(s))
+                        .unwrap_or(ctx.season);
+                    let season_eps: Vec<_> = all_eps
+                        .iter()
+                        .filter(|e| e.season == active_season)
+                        .collect();
+                    let mut ep_projections = Vec::with_capacity(season_eps.len());
+                    for ep in &season_eps {
+                        let is_dl = jobs
+                            .iter()
+                            .any(|j| j.season == Some(ep.season) && j.episode == Some(ep.episode));
+                        let ws = watch_states.get(&ep.id).copied().unwrap_or_default();
+                        ep_projections.push(PlayerEpisodeProjection {
+                            id: ep.id.clone(),
+                            title: ep.title.clone(),
+                            description: String::new(),
+                            released: ep.released.clone().unwrap_or_default(),
+                            thumbnail_url: String::new(),
+                            season: ep.season,
+                            episode_num: ep.episode,
+                            is_upcoming: false,
+                            is_watched: ws.watched,
+                            is_scheduled: false,
+                            progress: ws.progress,
+                            can_play: is_dl,
+                            is_downloaded: is_dl,
+                        });
+                    }
+                    let active_idx = ep_projections
+                        .iter()
+                        .position(|e| e.id == ctx.video_id || (e.season == ctx.season && e.episode_num == ctx.episode))
+                        .unwrap_or(0) as i32;
+                    let next_ep = all_eps.iter().position(|e| e.id == ctx.video_id || (e.season == ctx.season && e.episode == ctx.episode))
+                        .and_then(|pos| all_eps.get(pos + 1));
+                    let next_title = next_ep
+                        .map(|e| {
+                            if e.title.is_empty() {
+                                format!("Episode {} (S{}E{})", e.episode, e.season, e.episode)
+                            } else {
+                                format!("{} (S{}E{})", e.title, e.season, e.episode)
+                            }
+                        })
+                        .unwrap_or_default();
+                    let active_season_watched =
+                        !ep_projections.is_empty() && ep_projections.iter().all(|e| e.is_watched);
+                    let projection = PlayerEpisodeSelectorProjection {
+                        fingerprint: Fingerprint::new().finish(),
+                        meta_id: ctx.meta_id.clone(),
+                        seasons,
+                        active_season,
+                        active_episode_idx: active_idx,
+                        active_video_id: ctx.video_id.clone(),
+                        has_next_episode: next_ep.is_some(),
+                        next_episode_title: next_title,
+                        next_episode_thumbnail_url: ctx.poster_url.clone().unwrap_or_default(),
+                        series_name: ctx.series_name.clone(),
+                        series_runtime: String::new(),
+                        series_release_year: String::new(),
+                        series_description: String::new(),
+                        series_logo_url: String::new(),
+                        active_season_watched,
+                        episodes: ep_projections,
+                    };
+                    let ui_weak_apply = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_apply.upgrade() {
+                            apply_player_episode_selector(&ui, &ui_weak_apply, projection);
+                        }
+                    });
+                }
+
+                // Ensure Core loads MetaDetails for this series so rich metadata
+                // and online episode streams are available in the right drawer.
+                let needs_load = core.model().ok().is_some_and(|model| {
+                    model
+                        .meta_details
+                        .selected
+                        .as_ref()
+                        .is_none_or(|sel| sel.meta_path.id != ctx.meta_id)
+                });
+                if needs_load {
+                    core.dispatch(RuntimeAction {
+                        field: None,
+                        action: Action::Load(ActionLoad::MetaDetails(
+                            stremio_core::models::meta_details::Selected {
+                                meta_path: stremio_core::types::addon::ResourcePath {
+                                    resource: "meta".to_owned(),
+                                    r#type: "series".to_owned(),
+                                    id: ctx.meta_id,
+                                    extra: Vec::new(),
+                                },
+                                stream_path: None,
+                                guess_stream: false,
+                            },
+                        )),
+                    });
+                }
+            });
+        }
     }
 
     #[cfg_attr(feature = "profiling", hotpath::measure)]
@@ -1503,43 +1770,62 @@ impl NativePlaybackBridge {
     fn select_episode_season(
         &self,
         player: &Player,
+        details: &stremio_core::models::meta_details::MetaDetails,
         streams: &StreamsBucket,
         season: i32,
         ui: &slint::Weak<MainWindow>,
     ) {
-        let Some(projection) = player_episode_selector_projection(player, streams, Some(season))
-        else {
-            return;
-        };
-        {
-            let mut session = lock_session(&self.session);
-            session.episode_selector_meta_id = Some(projection.meta_id);
-            session.episode_selector_video_id = Some(projection.active_video_id.clone());
-            session.episode_selector_season = Some(projection.active_season);
-            session.episode_selector_fingerprint = None;
+        if let Some(projection) = player_episode_selector_projection(player, streams, Some(season)) {
+            {
+                let mut session = lock_session(&self.session);
+                session.episode_selector_meta_id = Some(projection.meta_id);
+                session.episode_selector_video_id = Some(projection.active_video_id.clone());
+                session.episode_selector_season = Some(projection.active_season);
+                session.episode_selector_fingerprint = None;
+            }
+            self.sync_episode_selector(player, streams, ui);
+        } else if lock_session(&self.session).local_series.is_some() {
+            {
+                let mut session = lock_session(&self.session);
+                session.episode_selector_season = Some(season);
+                session.episode_selector_fingerprint = None;
+            }
+            self.sync_local_series_from_meta_details(details, streams, ui);
         }
-        self.sync_episode_selector(player, streams, ui);
     }
 
     fn step_episode_season(
         &self,
         player: &Player,
+        details: &stremio_core::models::meta_details::MetaDetails,
         streams: &StreamsBucket,
         direction: i32,
         ui: &slint::Weak<MainWindow>,
     ) {
         let requested_season = lock_session(&self.session).episode_selector_season;
-        let Some(projection) =
+        if let Some(projection) =
             player_episode_selector_projection(player, streams, requested_season)
-        else {
-            return;
-        };
-        let season = crate::models::details::adjacent_series_season(
-            &projection.seasons,
-            projection.active_season,
-            direction,
-        );
-        self.select_episode_season(player, streams, season, ui);
+        {
+            let season = crate::models::details::adjacent_series_season(
+                &projection.seasons,
+                projection.active_season,
+                direction,
+            );
+            self.select_episode_season(player, details, streams, season, ui);
+        } else if let Some(ctx) = lock_session(&self.session).local_series.clone() {
+            if let Some(meta_item) = details.meta_items.iter().find_map(|r| match &r.content {
+                Some(Loadable::Ready(item)) if item.preview.id == ctx.meta_id => Some(item),
+                _ => None,
+            }) {
+                let seasons = crate::models::details::ordered_series_seasons(meta_item);
+                if !seasons.is_empty() {
+                    let current = requested_season.unwrap_or(ctx.season);
+                    let season =
+                        crate::models::details::adjacent_series_season(&seasons, current, direction);
+                    self.select_episode_season(player, details, streams, season, ui);
+                }
+            }
+        }
     }
 
     #[tracing::instrument(skip_all)]
@@ -1625,6 +1911,8 @@ impl NativePlaybackBridge {
                 }
                 session.playback_generation = session.playback_generation.wrapping_add(1);
                 session.url = Some(url.clone());
+                session.local_series = None;
+                session.local_watch_target = None;
                 session.begin_subtitle_source();
                 let start_at = session.stream_switch_position.take().or(resume_at);
                 session.last_time = start_at.unwrap_or_default().round().max(0.0) as u64;
@@ -2161,6 +2449,7 @@ impl NativePlaybackBridge {
             let pip_controller = pip_controller.clone();
             let autohide_task = self.autohide_task.clone();
             let runtime_handle = self.runtime_handle.clone();
+            let state = self.state.clone();
             move || {
                 let Some(ui) = weak.upgrade() else {
                     return;
@@ -2169,6 +2458,10 @@ impl NativePlaybackBridge {
                 let will_enter = !is_active;
 
                 if will_enter {
+                    let snapshot = read_state(&state);
+                    if let (Some(dw), Some(dh)) = (snapshot.video_dw, snapshot.video_dh) {
+                        crate::pip_aspect::set_aspect(dw, dh);
+                    }
                     ui.set_player_pip_active(true);
                     ui.set_is_fullscreen(false);
                 }
@@ -2612,12 +2905,15 @@ impl NativePlaybackBridge {
             let core = core.clone();
             let weak = ui.as_weak();
             move |season| {
-                let snapshot = core
-                    .model()
-                    .ok()
-                    .map(|model| (model.player.clone(), model.ctx.streams.clone()));
-                if let Some((player, streams)) = snapshot {
-                    bridge.select_episode_season(&player, &streams, season, &weak);
+                let snapshot = core.model().ok().map(|model| {
+                    (
+                        model.player.clone(),
+                        model.meta_details.clone(),
+                        model.ctx.streams.clone(),
+                    )
+                });
+                if let Some((player, details, streams)) = snapshot {
+                    bridge.select_episode_season(&player, &details, &streams, season, &weak);
                 }
             }
         });
@@ -2627,12 +2923,15 @@ impl NativePlaybackBridge {
             let core = core.clone();
             let weak = ui.as_weak();
             move |direction| {
-                let snapshot = core
-                    .model()
-                    .ok()
-                    .map(|model| (model.player.clone(), model.ctx.streams.clone()));
-                if let Some((player, streams)) = snapshot {
-                    bridge.step_episode_season(&player, &streams, direction, &weak);
+                let snapshot = core.model().ok().map(|model| {
+                    (
+                        model.player.clone(),
+                        model.meta_details.clone(),
+                        model.ctx.streams.clone(),
+                    )
+                });
+                if let Some((player, details, streams)) = snapshot {
+                    bridge.step_episode_season(&player, &details, &streams, direction, &weak);
                 }
             }
         });
@@ -2727,25 +3026,44 @@ impl NativePlaybackBridge {
         });
 
         ui.on_player_next_episode({
+            let bridge = self.clone();
             let core = core.clone();
             let weak = ui.as_weak();
             let navigation = navigation.clone();
+            let session = self.session.clone();
             move || {
-                if play_next(&core) {
+                let local_ctx = lock_session(&session).local_series.clone();
+                if local_ctx.is_none() && play_next(&core) {
                     return;
                 }
                 let selection = core.model().ok().and_then(|model| {
                     let player = &model.player;
-                    let next_video = player.next_video.as_ref()?;
-                    let video_id = next_video.id.clone();
                     let meta_item = player
                         .meta_item
-                        .as_ref()?
-                        .content
                         .as_ref()
-                        .and_then(Loadable::ready)?;
+                        .and_then(|r| r.content.as_ref().and_then(Loadable::ready))
+                        .or_else(|| {
+                            let target_id = local_ctx.as_ref().map(|c| c.meta_id.as_str())?;
+                            model.meta_details.meta_items.iter().find_map(|r| {
+                                match &r.content {
+                                    Some(Loadable::Ready(item)) if item.preview.id == target_id => Some(item),
+                                    _ => None,
+                                }
+                            })
+                        })?;
+                    let current_video_id = local_ctx
+                        .as_ref()
+                        .map(|c| c.video_id.as_str())
+                        .unwrap_or_default();
+                    let next_video = player
+                        .next_video
+                        .as_ref()
+                        .or_else(|| find_next_video_in_meta(meta_item, current_video_id))?;
+                    let video_id = next_video.id.clone();
                     let meta_id = meta_item.preview.id.clone();
                     let meta_type = meta_item.preview.r#type.clone();
+                    let series_name = meta_item.preview.name.clone();
+                    let poster_url = meta_item.preview.poster.as_ref().map(ToString::to_string);
                     let saved_stream = model
                         .ctx
                         .streams
@@ -2755,16 +3073,17 @@ impl NativePlaybackBridge {
                             video_id: video_id.clone(),
                         })
                         .cloned();
-                    let (season, index) = meta_item
+                    let (season, episode_num, index) = meta_item
                         .videos
                         .iter()
                         .enumerate()
                         .find(|(_, video)| video.id == video_id)
                         .map(|(idx, video)| {
                             let s = video.series_info.as_ref().map(|info| info.season as i32);
-                            (s, idx as i32)
+                            let e = video.series_info.as_ref().map(|info| info.episode as i32);
+                            (s, e, idx as i32)
                         })
-                        .unwrap_or((None, 0));
+                        .unwrap_or((None, None, 0));
                     let current_binge = player
                         .selected
                         .as_ref()
@@ -2787,9 +3106,12 @@ impl NativePlaybackBridge {
                     Some((
                         meta_id,
                         meta_type,
+                        series_name,
+                        poster_url,
                         video_id,
                         saved_stream,
                         season,
+                        episode_num,
                         index,
                         current_binge,
                         current_name,
@@ -2800,9 +3122,12 @@ impl NativePlaybackBridge {
                 let Some((
                     meta_id,
                     meta_type,
+                    series_name,
+                    poster_url,
                     video_id,
                     saved_stream,
                     season,
+                    episode_num,
                     index,
                     current_binge,
                     current_name,
@@ -2812,6 +3137,29 @@ impl NativePlaybackBridge {
                 else {
                     return;
                 };
+                // Prefer a completed local download as the primary source.
+                if let Some(dl_job) =
+                    crate::downloads::cached_completed_job_for_video(Some(&meta_id), &video_id)
+                    && let Some(ui) = weak.upgrade()
+                {
+                    let ctx = crate::downloads::LocalSeriesPlaybackContext {
+                        meta_id: meta_id.clone(),
+                        series_name: dl_job.series_name.clone().unwrap_or(series_name),
+                        season: dl_job.season.or(season).unwrap_or(1),
+                        episode: dl_job.episode.or(episode_num).unwrap_or(1),
+                        video_id: video_id.clone(),
+                        poster_url: dl_job.poster_url.clone().or(poster_url),
+                    };
+                    bridge.play_local_file(
+                        &ui,
+                        &navigation,
+                        &dl_job.destination,
+                        &dl_job.title,
+                        Some(video_id),
+                        Some(ctx),
+                    );
+                    return;
+                }
                 if let (Some(ui), Some(saved_stream)) = (weak.upgrade(), saved_stream) {
                     crate::deep_link::open_saved_stream(&ui, &core, &navigation, saved_stream);
                     return;
@@ -2942,6 +3290,7 @@ impl NativePlaybackBridge {
         });
 
         ui.on_player_play_saved_episode({
+            let bridge = self.clone();
             let core = core.clone();
             let controller = self.controller.clone();
             let weak = ui.as_weak();
@@ -2953,22 +3302,38 @@ impl NativePlaybackBridge {
             let pip_controller = pip_controller.clone();
             move |video_id| {
                 let video_id = video_id.to_string();
+                let local_ctx = lock_session(&session).local_series.clone();
                 let selection = core.model().ok().and_then(|model| {
                     let player = &model.player;
-                    let is_current = selected_player_video_id(player) == video_id;
+                    let is_current = selected_player_video_id(player) == video_id
+                        || local_ctx.as_ref().is_some_and(|c| c.video_id == video_id);
                     let is_next = player
                         .next_video
                         .as_ref()
                         .is_some_and(|video| video.id == video_id);
-                    let meta_id = player
+                    let meta_item = player
                         .meta_item
-                        .as_ref()?
-                        .content
                         .as_ref()
-                        .and_then(Loadable::ready)?
-                        .preview
-                        .id
-                        .clone();
+                        .and_then(|r| r.content.as_ref().and_then(Loadable::ready))
+                        .or_else(|| {
+                            let target_id = local_ctx.as_ref().map(|c| c.meta_id.as_str())?;
+                            model.meta_details.meta_items.iter().find_map(|r| {
+                                match &r.content {
+                                    Some(Loadable::Ready(item)) if item.preview.id == target_id => Some(item),
+                                    _ => None,
+                                }
+                            })
+                        });
+                    let meta_id = meta_item
+                        .map(|m| m.preview.id.clone())
+                        .or_else(|| local_ctx.as_ref().map(|c| c.meta_id.clone()))?;
+                    let series_name = meta_item
+                        .map(|m| m.preview.name.clone())
+                        .or_else(|| local_ctx.as_ref().map(|c| c.series_name.clone()))
+                        .unwrap_or_default();
+                    let poster_url = meta_item
+                        .and_then(|m| m.preview.poster.as_ref().map(ToString::to_string))
+                        .or_else(|| local_ctx.as_ref().and_then(|c| c.poster_url.clone()));
                     let saved_stream = model
                         .ctx
                         .streams
@@ -2978,10 +3343,7 @@ impl NativePlaybackBridge {
                             video_id: video_id.clone(),
                         })
                         .cloned();
-                    let (season, index) = player
-                        .meta_item
-                        .as_ref()
-                        .and_then(|resource| resource.content.as_ref().and_then(Loadable::ready))
+                    let (season, episode_num, index) = meta_item
                         .and_then(|meta_item| {
                             meta_item
                                 .videos
@@ -2991,16 +3353,60 @@ impl NativePlaybackBridge {
                         })
                         .map(|(idx, video)| {
                             let s = video.series_info.as_ref().map(|info| info.season as i32);
-                            (s, idx as i32)
+                            let e = video.series_info.as_ref().map(|info| info.episode as i32);
+                            (s, e, idx as i32)
                         })
-                        .unwrap_or((None, 0));
-                    Some((is_current, is_next, meta_id, saved_stream, season, index))
+                        .unwrap_or((None, None, 0));
+                    Some((
+                        is_current,
+                        is_next,
+                        meta_id,
+                        series_name,
+                        poster_url,
+                        saved_stream,
+                        season,
+                        episode_num,
+                        index,
+                    ))
                 });
-                let Some((is_current, is_next, meta_id, saved_stream, season, index)) = selection
+                let Some((
+                    is_current,
+                    is_next,
+                    meta_id,
+                    series_name,
+                    poster_url,
+                    saved_stream,
+                    season,
+                    episode_num,
+                    index,
+                )) = selection
                 else {
                     return;
                 };
                 if is_current {
+                    return;
+                }
+                // Prefer a completed local download as the primary source.
+                if let Some(dl_job) =
+                    crate::downloads::cached_completed_job_for_video(Some(&meta_id), &video_id)
+                    && let Some(ui) = weak.upgrade()
+                {
+                    let ctx = crate::downloads::LocalSeriesPlaybackContext {
+                        meta_id: meta_id.clone(),
+                        series_name: dl_job.series_name.clone().unwrap_or(series_name),
+                        season: dl_job.season.or(season).unwrap_or(1),
+                        episode: dl_job.episode.or(episode_num).unwrap_or(1),
+                        video_id: video_id.clone(),
+                        poster_url: dl_job.poster_url.clone().or(poster_url),
+                    };
+                    bridge.play_local_file(
+                        &ui,
+                        &navigation,
+                        &dl_job.destination,
+                        &dl_job.title,
+                        Some(video_id),
+                        Some(ctx),
+                    );
                     return;
                 }
                 if is_next && play_next(&core) {
@@ -3063,34 +3469,43 @@ impl NativePlaybackBridge {
             let pip_controller = pip_controller.clone();
             move |index, video_id| {
                 let video_id = video_id.to_string();
+                let local_ctx = lock_session(&session).local_series.clone();
                 let selection = core.model().ok().map(|model| {
                     let player = &model.player;
-                    let is_current = selected_player_video_id(player) == video_id;
                     let is_next = player
                         .next_video
                         .as_ref()
                         .is_some_and(|video| video.id == video_id);
-                    let meta_id = player
+                    let meta_item = player
                         .meta_item
                         .as_ref()
                         .and_then(|resource| resource.content.as_ref().and_then(Loadable::ready))
-                        .map(|meta_item| meta_item.preview.id.clone());
-                    let season = player
-                        .meta_item
-                        .as_ref()
-                        .and_then(|resource| resource.content.as_ref().and_then(Loadable::ready))
+                        .or_else(|| {
+                            let target_id = local_ctx.as_ref().map(|c| c.meta_id.as_str())?;
+                            model.meta_details.meta_items.iter().find_map(|r| {
+                                match &r.content {
+                                    Some(Loadable::Ready(item)) if item.preview.id == target_id => Some(item),
+                                    _ => None,
+                                }
+                            })
+                        });
+                    let meta_id = meta_item
+                        .map(|meta_item| meta_item.preview.id.clone())
+                        .or_else(|| local_ctx.as_ref().map(|c| c.meta_id.clone()));
+                    let season = meta_item
                         .and_then(|meta_item| {
                             meta_item.videos.iter().find(|video| video.id == video_id)
                         })
                         .and_then(|video| video.series_info.as_ref())
-                        .map(|info| info.season as i32);
-                    (is_current, is_next, meta_id, season)
+                        .map(|info| info.season as i32)
+                        .or_else(|| local_ctx.as_ref().map(|c| c.season));
+                    (is_next, meta_id, season)
                 });
-                let (is_current, is_next, meta_id, season) = selection.unwrap_or_default();
-                if is_current {
-                    return;
-                }
-                if is_next && play_next(&core) {
+                let (is_next, meta_id, season) = selection.unwrap_or_default();
+                let requesting_sources = weak
+                    .upgrade()
+                    .is_some_and(|ui| ui.get_player_show_episode_streams());
+                if !requesting_sources && is_next && play_next(&core) {
                     return;
                 }
 
@@ -4305,8 +4720,43 @@ fn dispatch_state_to_core(
             }
         }
 
-        if let (Some(dw), Some(dh)) = (state.video_dw, state.video_dh) {
-            crate::pip_aspect::set_aspect(dw, dh);
+        if let (Some(dw), Some(dh)) = (state.video_dw, state.video_dh)
+            && crate::pip_aspect::set_aspect(dw, dh)
+        {
+            let pip_ui = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = pip_ui.upgrade()
+                    && ui.get_player_pip_active()
+                {
+                    let size = ui.window().size();
+                    if size.width > 0 && size.height > 0 {
+                        let (max_w, max_h) = ui
+                            .window()
+                            .with_winit_window(|w| {
+                                w.current_monitor().map(|m| {
+                                    (
+                                        Some((m.size().width as f32 * 0.8).round() as u32),
+                                        Some((m.size().height as f32 * 0.8).round() as u32),
+                                    )
+                                })
+                            })
+                            .flatten()
+                            .unwrap_or((None, None));
+                        let (tw, th) = crate::pip_aspect::clamp_size_to_aspect(
+                            size.width,
+                            size.height,
+                            None,
+                            crate::pip_aspect::MIN_W,
+                            crate::pip_aspect::MIN_H,
+                            max_w,
+                            max_h,
+                        );
+                        if tw != size.width || th != size.height {
+                            ui.window().set_size(slint::PhysicalSize::new(tw, th));
+                        }
+                    }
+                }
+            });
         }
 
         let params_changed = current.last_video_params.as_ref().is_none_or(|previous| {

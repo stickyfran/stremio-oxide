@@ -48,6 +48,7 @@ component PipIconButton inherits Rectangle {
     out property <bool> has-hover: pip-btn-touch.has-hover;
     callback clicked();
     callback activity();
+    callback pointer-left();
     callback scroll-delta(float);
 
     width: 28px;
@@ -61,6 +62,11 @@ component PipIconButton inherits Rectangle {
         width: 100%;
         height: 100%;
         mouse-cursor: pointer;
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.pointer-left();
+            }
+        }
         pointer-event(event) => {
             if (event.kind == PointerEventKind.move || event.kind == PointerEventKind.down) {
                 root.activity();
@@ -388,11 +394,26 @@ export component PlayerPage inherits Rectangle {
     in property <bool> hdr-passthrough-available: false;
     in property <bool> hdr-plane-active: false;
     in-out property <bool> pip-active: false;
+    in property <int> pip-cursor-left-nonce: 0;
     property <bool> pip-pointer-in-window: false;
     property <bool> pip-has-pointer: false;
     property <bool> pip-volume-open: false;
     property <bool> main-volume-open: false;
     property <bool> pip-controls-visible: root.pip-has-pointer || root.paused || root.pip-volume-open;
+
+    changed pip-active => {
+        root.pip-pointer-in-window = false;
+        root.pip-has-pointer = false;
+        root.pip-volume-open = false;
+        pip-hide-timer.stop();
+        pip-vol-hide-timer.stop();
+    }
+
+    changed pip-cursor-left-nonce => {
+        root.pip-pointer-in-window = false;
+        root.pip-volume-open = false;
+        pip-hide-timer.restart();
+    }
 
     pip-hide-timer := Timer {
         interval: 400ms;
@@ -1566,11 +1587,12 @@ export component PlayerPage inherits Rectangle {
                     selected-row: episode.id == root.active-video-id;
                     season-watched: root.active-season-watched;
                     can-play: episode.can-play;
+                    is-downloaded: episode.is-downloaded;
                     selected => {
                         root.active-episode-idx = idx;
                         root.active-video-id = episode.id;
-                        // Episodes that already have a resolved stream switch
-                        // in place instead of kicking the user back to Details.
+                        // Episodes that already have a resolved stream or local
+                        // download switch in place instead of kicking back to Details.
                         if (episode.can-play) {
                             root.show-episode-streams = false;
                             root.play-saved-episode(episode.id);
@@ -1578,6 +1600,12 @@ export component PlayerPage inherits Rectangle {
                             root.show-episode-streams = true;
                             root.play-episode(idx, episode.id);
                         }
+                    }
+                    show-sources => {
+                        root.active-episode-idx = idx;
+                        root.active-video-id = episode.id;
+                        root.show-episode-streams = true;
+                        root.play-episode(idx, episode.id);
                     }
                     toggle-watched => { root.toggle-episode-watched(episode.id); }
                     toggle-season-watched => { root.mark-season-watched(root.active-season); }
@@ -2277,6 +2305,9 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => {
+                        root.pip-report-pointer-leave();
+                    }
                     clicked => {
                         root.activity();
                         root.toggle-pip();
@@ -2305,6 +2336,9 @@ export component PlayerPage inherits Rectangle {
                     activity => {
                         root.pip-report-pointer-enter();
                         root.activity();
+                    }
+                    pointer-left => {
+                        root.pip-report-pointer-leave();
                     }
                     clicked => {
                         root.activity();
@@ -2414,6 +2448,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
@@ -2429,6 +2464,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
@@ -2442,6 +2478,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
@@ -2455,6 +2492,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
@@ -2552,6 +2590,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
@@ -2567,6 +2606,7 @@ export component PlayerPage inherits Rectangle {
                         root.pip-report-pointer-enter();
                         root.activity();
                     }
+                    pointer-left => { root.pip-report-pointer-leave(); }
                     clicked => {
                         root.pip-report-pointer-enter();
                         root.activity();
