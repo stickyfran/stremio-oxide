@@ -32,14 +32,14 @@ export component StreamRow inherits Rectangle {
     border-radius: Theme.border-radius;
     border-width: 1px;
     border-color: root.selected
-        ? Theme.accent.with-alpha(0.85)
-        : (root.row-hovered ? Theme.primary-accent.with-alpha(0.75) : Theme.divider);
+        ? Theme.text-primary.with-alpha(0.45)
+        : (root.row-hovered ? Theme.text-primary.with-alpha(0.28) : Theme.divider);
     clip: true;
     private property <bool> download-hovered: false;
     private property <bool> play-hovered: false;
     property <bool> row-hovered: row-area.has-hover || root.download-hovered || root.play-hovered;
     background: root.selected
-        ? (root.row-hovered ? Theme.primary-accent.with-alpha(0.26) : Theme.primary-accent.with-alpha(0.18))
+        ? (root.row-hovered ? Theme.overlay-pressed : Theme.overlay-hover)
         : (root.row-hovered ? Theme.card-background.brighter(0.55) : Theme.card-background.with-alpha(0.90));
 
     animate background { duration: Theme.motion-fast; }
@@ -76,9 +76,7 @@ export component StreamRow inherits Rectangle {
                 border-radius: 0.45 * root.unit;
                 background: Theme.overlay-color;
                 border-width: 1px;
-                border-color: root.is-debrid-cached
-                    ? #10b981.with-alpha(0.45)
-                    : (root.is-debrid-uncached ? #f59e0b.with-alpha(0.4) : Theme.divider);
+                border-color: Theme.divider;
                 clip: true;
 
                 if (root.has-thumbnail) : FallbackImage {
@@ -121,17 +119,9 @@ export component StreamRow inherits Rectangle {
                         Rectangle {
                             height: 1.55 * root.unit;
                             border-radius: 0.3 * root.unit;
-                            background: root.is-debrid-cached
-                                ? #10b981.with-alpha(0.22)
-                                : (root.is-debrid-uncached
-                                    ? #f59e0b.with-alpha(0.20)
-                                    : Theme.control-background);
+                            background: Theme.control-background;
                             border-width: 1px;
-                            border-color: root.is-debrid-cached
-                                ? #10b981.with-alpha(0.45)
-                                : (root.is-debrid-uncached
-                                    ? #f59e0b.with-alpha(0.45)
-                                    : Theme.divider);
+                            border-color: Theme.divider;
 
                             HorizontalLayout {
                                 padding-left: 0.4 * root.unit;
@@ -140,11 +130,9 @@ export component StreamRow inherits Rectangle {
 
                                 Text {
                                     text: root.debrid-badge;
-                                    color: root.is-debrid-cached
-                                        ? #34d399
-                                        : (root.is-debrid-uncached ? #fbbf24 : Theme.text-secondary);
+                                    color: root.is-debrid-cached ? Theme.text-primary : Theme.text-secondary;
                                     font-size: 0.76 * root.unit;
-                                    font-weight: 750;
+                                    font-weight: 700;
                                     vertical-alignment: center;
                                 }
                             }
@@ -208,9 +196,9 @@ export component StreamRow inherits Rectangle {
                     Rectangle {
                         height: 1.55 * root.unit;
                         border-radius: 4px;
-                        background: Theme.primary-accent.with-alpha(0.22);
+                        background: Theme.control-background;
                         border-width: 1px;
-                        border-color: Theme.primary-accent.with-alpha(0.45);
+                        border-color: Theme.divider;
 
                         HorizontalLayout {
                             padding-left: 0.45 * root.unit;
@@ -218,9 +206,9 @@ export component StreamRow inherits Rectangle {
 
                             Text {
                                 text: root.size-label;
-                                color: #ede9fe;
+                                color: Theme.text-primary;
                                 font-size: 0.78 * root.unit;
-                                font-weight: 750;
+                                font-weight: 600;
                                 vertical-alignment: center;
                             }
                         }
@@ -340,7 +328,7 @@ export component StreamRow inherits Rectangle {
                     width: 2.6 * root.unit;
                     height: 2.6 * root.unit;
                     border-radius: self.height / 2;
-                    background: self.pressed ? Theme.success.darker(0.2) : (self.has-hover ? Theme.success.brighter(0.15) : Theme.success);
+                    background: self.pressed ? Theme.text-primary.darker(0.15) : (self.has-hover ? Theme.text-primary : Theme.text-primary.with-alpha(0.90));
                     accessible-name: @tr("PLAY" => "Reproducir");
                     changed has-hover => { root.play-hovered = self.has-hover; }
                     clicked => { root.play(); }
@@ -351,7 +339,7 @@ export component StreamRow inherits Rectangle {
                         width: 1.25 * root.unit;
                         height: 1.25 * root.unit;
                         source: @image-url("../assets/images/icons/play.svg");
-                        colorize: Theme.text-primary;
+                        colorize: Theme.background;
                         image-fit: contain;
                     }
                 }
@@ -368,7 +356,7 @@ export component StreamRow inherits Rectangle {
                 height: 1.65 * root.unit;
                 border-radius: self.height / 2;
                 border-width: 1.5px;
-                border-color: root.selected ? Theme.accent : Theme.text-muted;
+                border-color: root.selected ? Theme.text-primary : Theme.text-muted;
                 background: transparent;
 
                 if (root.selected) : Rectangle {
@@ -377,7 +365,7 @@ export component StreamRow inherits Rectangle {
                     width: 0.9 * root.unit;
                     height: 0.9 * root.unit;
                     border-radius: self.height / 2;
-                    background: Theme.accent;
+                    background: Theme.text-primary;
                 }
             }
         }

@@ -1113,50 +1113,40 @@ export component DetailsPage inherits Rectangle {
             spacing: 0.8 * root.unit;
 
             if (root.download-modal-replace-active) : Rectangle {
-                height: replace-hint-layout.preferred-height;
+                height: max(2.8 * root.unit, replace-hint-layout.preferred-height);
                 border-radius: Theme.border-radius;
-                background: #f59e0b.with-alpha(0.14);
+                background: Theme.overlay-color;
                 border-width: 1px;
-                border-color: #f59e0b.with-alpha(0.38);
+                border-color: Theme.divider;
 
                 replace-hint-layout := HorizontalLayout {
+                    width: 100%;
                     padding-left: 0.9 * root.unit;
                     padding-right: 0.9 * root.unit;
-                    padding-top: 0.55 * root.unit;
-                    padding-bottom: 0.55 * root.unit;
+                    padding-top: 0.65 * root.unit;
+                    padding-bottom: 0.65 * root.unit;
+                    alignment: start;
+                    cross-axis-alignment: center;
 
                     Text {
                         horizontal-stretch: 1;
                         text: root.is-series
                             ? "Se cancelará y reemplazará la descarga activa o pausada del alcance seleccionado, conservando los capítulos ya completados."
                             : "Se cancelará la descarga actual de esta película y se iniciará con la nueva fuente elegida.";
-                        color: #fde68a;
-                        font-size: 0.82 * root.unit;
+                        color: Theme.text-secondary;
+                        font-size: 0.84 * root.unit;
+                        vertical-alignment: center;
                         wrap: word-wrap;
                     }
                 }
             }
 
-            if (!root.is-series) : Rectangle {
-                height: 3.2 * root.unit;
-                border-radius: Theme.border-radius;
-                background: Theme.overlay-color;
-
-                HorizontalLayout {
-                    padding-left: 1.2 * root.unit;
-                    padding-right: 1.2 * root.unit;
-                    alignment: center;
-
-                    Text {
-                        horizontal-stretch: 1;
-                        text: "Película completa · " + root.item-title;
-                        color: Theme.primary-foreground;
-                        font-size: 0.95 * root.unit;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
+            if (!root.is-series) : Text {
+                text: "Película completa · " + root.item-title;
+                color: Theme.text-secondary;
+                font-size: 0.9 * root.unit;
+                font-weight: 500;
+                overflow: elide;
             }
 
             if (root.is-series) : HorizontalLayout {

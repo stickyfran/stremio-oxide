@@ -471,11 +471,7 @@ export component DownloadsPage inherits Rectangle {
                     height: card-content.preferred-height;
                     border-radius: Theme.border-radius;
                     border-width: 1px;
-                    border-color: item.has-failed
-                        ? Theme.danger.with-alpha(0.30)
-                        : (item.is-paused
-                            ? dl-paused.with-alpha(0.30)
-                            : (row-area.has-hover ? dl-hairline-strong : dl-hairline));
+                    border-color: row-area.has-hover ? dl-hairline-strong : dl-hairline;
                     background: row-area.has-hover ? dl-surface-hover : dl-surface;
                     clip: true;
 
@@ -661,7 +657,7 @@ export component DownloadsPage inherits Rectangle {
                                                 : (item.coverage != "" ? item.coverage : item.status));
                                         color: card.hovered-ep-info != ""
                                             ? Theme.text-primary
-                                            : (item.has-failed ? dl-error-text : (item.is-paused && !item.is-downloading ? dl-paused : Theme.text-secondary));
+                                            : Theme.text-secondary;
                                         font-size: 0.75 * root.unit;
                                         font-weight: card.hovered-ep-info != "" ? 500 : 400;
                                         overflow: elide;
@@ -707,7 +703,7 @@ export component DownloadsPage inherits Rectangle {
                                     }
                                 }
 
-                                if (item.progress > 0 || item.is-downloading || item.is-paused) : Rectangle {
+                                if (item.is-downloading || item.is-paused) : Rectangle {
                                     height: 3px;
                                     border-radius: 2px;
                                     background: dl-surface-raised;
@@ -841,24 +837,28 @@ export component DownloadsPage inherits Rectangle {
                         }
 
                         if (item.error-message != "") : Rectangle {
-                            height: card-error-layout.preferred-height;
+                            height: max(2.25 * root.unit, card-error-layout.preferred-height);
                             border-radius: 6px;
-                            background: Theme.danger.with-alpha(0.10);
+                            background: dl-surface-raised;
                             border-width: 1px;
-                            border-color: Theme.danger.with-alpha(0.25);
+                            border-color: dl-hairline;
 
                             card-error-layout := HorizontalLayout {
-                                padding-left: 1 * root.unit;
-                                padding-right: 1 * root.unit;
+                                width: 100%;
+                                padding-left: 0.875 * root.unit;
+                                padding-right: 0.875 * root.unit;
                                 padding-top: 0.5 * root.unit;
                                 padding-bottom: 0.5 * root.unit;
                                 spacing: 0.5 * root.unit;
+                                alignment: start;
+                                cross-axis-alignment: center;
 
                                 Text {
                                     horizontal-stretch: 1;
                                     text: item.error-message;
-                                    color: dl-error-text;
+                                    color: Theme.text-secondary;
                                     font-size: 0.8125 * root.unit;
+                                    vertical-alignment: center;
                                     wrap: word-wrap;
                                 }
                             }
