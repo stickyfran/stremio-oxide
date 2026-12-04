@@ -1088,6 +1088,7 @@ struct SendDownloadGroup {
     meta_id: String,
     is_series: bool,
     title: String,
+    meta_label: String,
     poster_url: Option<String>,
     has_poster: bool,
     coverage: String,
@@ -1219,6 +1220,63 @@ fn compute_activity(jobs: &[DownloadJob]) -> DownloadActivity {
 }
 static BACKFILLED_JOBS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     std::sync::OnceLock::new();
+
+static MOVIE_META_CACHE: std::sync::OnceLock<tokio::sync::RwLock<HashMap<String, String>>> =
+    std::sync::OnceLock::new();
+
+async fn get_movie_meta_label(client: &Client, meta_id: &str) -> String {
+    if meta_id.is_empty() {
+        return String::new();
+    }
+    let cache = MOVIE_META_CACHE.get_or_init(|| tokio::sync::RwLock::new(HashMap::new()));
+    if let Some(cached) = cache.read().await.get(meta_id).cloned() {
+        return cached;
+    }
+    let db_key = format!("movie_meta_label:{meta_id}");
+    if let Ok(Some(saved)) = crate::db::get_setting(&db_key).await {
+        let trimmed = saved.trim().to_string();
+        if !trimmed.is_empty() {
+            cache.write().await.insert(meta_id.to_string(), trimmed.clone());
+            return trimmed;
+        }
+    }
+
+    let cinemeta_url = format!("https://v3-cinemeta.strem.io/meta/movie/{meta_id}.json");
+    let mut label = String::new();
+    if let Ok(resp) = client.get(&cinemeta_url).timeout(Duration::from_secs(3)).send().await
+        && resp.status().is_success()
+        && let Ok(val) = resp.json::<serde_json::Value>().await
+        && let Some(meta) = val.get("meta")
+    {
+        let year = meta
+            .get("releaseInfo")
+            .or_else(|| meta.get("year"))
+            .and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+            })
+            .map(|s| s.trim().chars().take(4).collect::<String>())
+            .filter(|s| s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or_default();
+        let country = meta
+            .get("country")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        label = match (year.is_empty(), country.is_empty()) {
+            (false, false) => format!("{year} · {country}"),
+            (false, true) => year,
+            (true, false) => country,
+            (true, true) => String::new(),
+        };
+        if !label.is_empty() {
+            let _ = crate::db::set_setting(&db_key, &label).await;
+        }
+    }
+    cache.write().await.insert(meta_id.to_string(), label.clone());
+    label
+}
 
 pub async fn get_series_all_episodes(
     client: &Client,
@@ -1458,7 +1516,12 @@ pub async fn project_active_profile_with_manager(
                         .collect();
                     format_series_coverage(&pairs)
                 } else {
-                    "Película completa".to_string()
+                    String::new()
+                };
+                let meta_label = if !is_series {
+                    get_movie_meta_label(&client, first.meta_id.as_deref().unwrap_or_default()).await
+                } else {
+                    String::new()
                 };
 
                 let total_downloaded: u64 = jobs.iter().map(|j| j.bytes_downloaded).sum();
@@ -1497,7 +1560,11 @@ pub async fn project_active_profile_with_manager(
                 let any_completed = jobs.iter().any(|j| j.state == DownloadState::Completed);
 
                 let status = if all_completed {
-                    format!("Completado · {}", format_bytes(total_downloaded))
+                    if is_series {
+                        format!("Completado · {}", format_bytes(total_downloaded))
+                    } else {
+                        String::new()
+                    }
                 } else if any_downloading {
                     let done_count = jobs.iter().filter(|j| j.state == DownloadState::Completed).count();
                     if any_failed {
@@ -1532,7 +1599,7 @@ pub async fn project_active_profile_with_manager(
                     }
                 } else if any_failed {
                     if !is_series {
-                        "Error en la descarga".to_string()
+                        String::new()
                     } else {
                         let done_count = jobs.iter().filter(|j| j.state == DownloadState::Completed).count();
                         if done_count > 0 {
@@ -1794,6 +1861,7 @@ pub async fn project_active_profile_with_manager(
                     meta_id: first.meta_id.clone().unwrap_or_default(),
                     is_series,
                     title,
+                    meta_label,
                     poster_url,
                     has_poster,
                     coverage,
@@ -1922,6 +1990,7 @@ pub async fn project_active_profile_with_manager(
                         meta_id: g.meta_id.into(),
                         is_series: g.is_series,
                         title: g.title.into(),
+                        meta_label: g.meta_label.into(),
                         poster: poster_img,
                         has_poster: g.has_poster,
                         poster_url: g.poster_url.unwrap_or_default().into(),

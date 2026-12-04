@@ -955,9 +955,14 @@ export component PlayerPage inherits Rectangle {
 
 
 
-    // Loading & Buffering Screen: Centered, prominent diagnostic card and pulsing logo.
+    // Loading & Buffering Screen: Neutral obsidian diagnostic card with step indicator.
     // Displayed whenever a video frame is not yet decoded and error is empty.
     if (!has-video-frame && error-message == "") : Rectangle {
+        property <int> loading-step:
+            loading-stage-title == "Decodificando video…" ? 3 :
+            ((loading-stage-title == "Cargando stream…"
+                || loading-stage-title == "El stream está tardando más de lo habitual…") ? 2 : 1);
+
         width: 100%;
         height: 100%;
         background: transparent;
@@ -965,21 +970,19 @@ export component PlayerPage inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            spacing: 20px;
-            width: min(560px, parent.width - 32px);
+            spacing: 16px;
+            width: min(480px, parent.width - 32px);
             x: (parent.width - self.width) / 2;
 
-            // 1. Pulsing Stremio Symbol with buffer fill
+            // 1. Subtle Stremio mark with buffer fill
             HorizontalLayout {
                 alignment: center;
                 buffer-mark := Rectangle {
-                    width: buffer-pulse ? 96px : 90px;
-                    height: buffer-pulse ? 96px : 90px;
+                    width: 60px;
+                    height: 60px;
                     background: transparent;
-                    opacity: buffer-pulse ? 1.0 : 0.5;
+                    opacity: buffer-pulse ? 0.9 : 0.45;
 
-                    animate width { duration: 1s; easing: ease-in-out; }
-                    animate height { duration: 1s; easing: ease-in-out; }
                     animate opacity { duration: 1s; easing: ease-in-out; }
 
                     Image {
@@ -987,7 +990,7 @@ export component PlayerPage inherits Rectangle {
                         height: 100%;
                         source: @image-url("../assets/images/stremio_symbol.png");
                         image-fit: contain;
-                        opacity: 0.25;
+                        opacity: 0.2;
                     }
 
                     Rectangle {
@@ -1006,50 +1009,99 @@ export component PlayerPage inherits Rectangle {
                 }
             }
 
-            // 2. High-Contrast Diagnostic & Stage Information Card
+            // 2. Neutral Graphite Stage Card
             Rectangle {
                 width: 100%;
-                border-radius: 14px;
-                background: Theme.card-background.with-alpha(0.92);
+                border-radius: 10px;
+                background: #111216eb;
                 border-width: 1px;
-                border-color: Theme.divider;
+                border-color: #ffffff1a;
 
                 VerticalLayout {
                     padding-left: 20px;
                     padding-right: 20px;
                     padding-top: 16px;
                     padding-bottom: 16px;
-                    spacing: 8px;
-                    alignment: center;
+                    spacing: 10px;
+                    alignment: start;
 
-                    if (stream-name != "") : Text {
-                        text: stream-name;
-                        color: Theme.text-primary;
-                        font-size: 14px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        overflow: elide;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: stream-name != "" ? stream-name : @tr("Reproducción");
+                            color: #ffffff8c;
+                            font-size: 12px;
+                            font-weight: 500;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 0;
+                            width: step-label.preferred-width + 16px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: #ffffff12;
+                            border-width: 1px;
+                            border-color: #ffffff1f;
+
+                            step-label := Text {
+                                text: "Paso " + loading-step + "/3";
+                                color: #f4f5f7;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 3px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: #f4f5f7;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: loading-step >= 2 ? #f4f5f7 : #ffffff1a;
+                            animate background { duration: 180ms; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: loading-step >= 3 ? #f4f5f7 : #ffffff1a;
+                            animate background { duration: 180ms; }
+                        }
                     }
 
                     Text {
                         text: loading-stage-title != "" ? loading-stage-title : @tr("Starting playback…");
-                        color: Theme.accent;
+                        color: #f4f5f7;
                         font-size: 15px;
                         font-weight: 600;
-                        horizontal-alignment: center;
                     }
 
                     if (loading-stage-detail != "") : Text {
                         text: loading-stage-detail;
-                        color: Theme.text-primary.with-alpha(0.85);
-                        font-size: 13px;
-                        horizontal-alignment: center;
+                        color: #ffffffa6;
+                        font-size: 12.5px;
                         wrap: word-wrap;
                     }
 
                     if (debrid-uncached) : Rectangle {
                         height: 1px;
-                        background: Theme.divider;
+                        background: #ffffff1a;
                     }
 
                     if (debrid-uncached) : VerticalLayout {
@@ -1058,7 +1110,7 @@ export component PlayerPage inherits Rectangle {
 
                         Text {
                             text: @tr("¿Deseas reproducir mediante la red Torrent P2P o elegir otro stream?");
-                            color: Theme.warning;
+                            color: #d4d7dd;
                             font-size: 13px;
                             horizontal-alignment: center;
                             wrap: word-wrap;

@@ -41,6 +41,7 @@ struct Entry {
 
 static CACHE: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
 static PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static FAILED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static DISK_LOADED: AtomicBool = AtomicBool::new(false);
 
 fn cache() -> &'static Mutex<HashMap<String, Entry>> {
@@ -49,6 +50,17 @@ fn cache() -> &'static Mutex<HashMap<String, Entry>> {
 
 fn pending() -> &'static Mutex<HashSet<String>> {
     PENDING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn failed() -> &'static Mutex<HashSet<String>> {
+    FAILED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn is_failed(yt_id: &str) -> bool {
+    failed()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(yt_id)
 }
 
 fn now_unix() -> u64 {
@@ -151,7 +163,7 @@ pub(crate) fn cached(yt_id: &str) -> Option<String> {
 /// Resolves `yt_id` on a background thread and stores the result for later
 /// opens. Repeated calls while a resolution is in flight are coalesced.
 pub(crate) fn prefetch(yt_id: &str) {
-    if yt_id.is_empty() || cached(yt_id).is_some() {
+    if yt_id.is_empty() || cached(yt_id).is_some() || is_failed(yt_id) {
         return;
     }
     {
@@ -176,6 +188,10 @@ pub(crate) fn prefetch(yt_id: &str) {
                 pending.remove(&yt_id);
             }
             let Some(url) = resolved else {
+                failed()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(yt_id);
                 return;
             };
             let expires_unix = now_unix() + CACHE_TTL.as_secs();

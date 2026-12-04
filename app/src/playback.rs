@@ -531,7 +531,14 @@ impl PlaybackSelections {
         if let Some(preview) = find_meta_preview(model, meta_id) {
             let stream_url = preview
                 .trailer_streams
-                .first()
+                .iter()
+                .find(|stream| match &stream.source {
+                    stremio_core::types::resource::StreamSource::YouTube { yt_id } => {
+                        !crate::trailer_cache::is_failed(yt_id)
+                    }
+                    _ => true,
+                })
+                .or_else(|| preview.trailer_streams.first())
                 .and_then(|stream| trailer_stream_url(stream, streaming_server_url, settings));
             return Some(TrailerPreview {
                 meta_id: preview.id.clone(),
@@ -638,7 +645,11 @@ pub(crate) fn trailer_stream_url(
     settings: &Settings,
 ) -> Option<String> {
     if let stremio_core::types::resource::StreamSource::YouTube { yt_id } = &stream.source {
-        return Some(format!("https://www.youtube.com/watch?v={yt_id}"));
+        crate::trailer_cache::prefetch(yt_id);
+        return Some(
+            crate::trailer_cache::cached(yt_id)
+                .unwrap_or_else(|| format!("https://www.youtube.com/watch?v={yt_id}")),
+        );
     }
     let links =
         stremio_core::deep_links::StreamDeepLinks::from((stream, streaming_server_url, settings));

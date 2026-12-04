@@ -909,23 +909,36 @@ fn projected_links(meta: &MetaItem, categories: &[&str]) -> Vec<slint::SharedStr
 }
 
 fn trailer_yt_id(preview: &stremio_core::types::resource::MetaItemPreview) -> Option<String> {
-    preview.trailer_streams.iter().find_map(|stream| {
+    let mut first_yt: Option<String> = None;
+    for stream in &preview.trailer_streams {
         if let stremio_core::types::resource::StreamSource::YouTube { yt_id } = &stream.source {
-            Some(yt_id.clone())
-        } else {
-            None
+            if first_yt.is_none() {
+                first_yt = Some(yt_id.clone());
+            }
+            if !crate::trailer_cache::is_failed(yt_id) {
+                return Some(yt_id.clone());
+            }
         }
-    })
+    }
+    first_yt
 }
 
 /// Prefers a cached, pre-resolved YouTube EDL and falls back to the plain watch
-/// URL so `ytdl_hook` can resolve it if the background warm-up has not finished.
+/// URL (skipping any `yt_id`s that already failed resolution) so `ytdl_hook`
+/// can resolve it if the background warm-up has not finished.
 fn trailer_stream_url(
     preview: &stremio_core::types::resource::MetaItemPreview,
 ) -> Option<String> {
-    let Some(stream) = preview.trailer_streams.first() else {
-        return None;
-    };
+    let stream = preview
+        .trailer_streams
+        .iter()
+        .find(|s| match &s.source {
+            stremio_core::types::resource::StreamSource::YouTube { yt_id } => {
+                !crate::trailer_cache::is_failed(yt_id)
+            }
+            _ => true,
+        })
+        .or_else(|| preview.trailer_streams.first())?;
     if let stremio_core::types::resource::StreamSource::YouTube { yt_id } = &stream.source {
         crate::trailer_cache::prefetch(yt_id);
         return Some(

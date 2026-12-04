@@ -52,6 +52,7 @@ export struct DownloadItem {
     meta-id: string,
     is-series: bool,
     title: string,
+    meta-label: string,
     poster: image,
     has-poster: bool,
     poster-url: string,
@@ -575,7 +576,9 @@ export component DownloadsPage inherits Rectangle {
 
                                     Text {
                                         horizontal-stretch: 0;
-                                        text: item.is-series ? @tr("SERIES" => "Serie") : @tr("MOVIE" => "Película");
+                                        text: item.is-series
+                                            ? @tr("SERIES" => "Serie")
+                                            : (item.meta-label != "" ? item.meta-label : @tr("MOVIE" => "Película"));
                                         color: Theme.text-muted;
                                         font-size: 0.75 * root.unit;
                                         font-weight: 500;
@@ -618,7 +621,7 @@ export component DownloadsPage inherits Rectangle {
                                     }
                                 }
 
-                                HorizontalLayout {
+                                if (item.is-series || item.watched || item.watch-progress > 0 || item.has-subtitles || item.coverage != "" || item.status != "" || card.hovered-ep-info != "") : HorizontalLayout {
                                     height: 1.375 * root.unit;
                                     spacing: 0.5 * root.unit;
                                     alignment: start;
@@ -1528,7 +1531,7 @@ export component DownloadsPage inherits Rectangle {
         height: parent.height;
         z: 100000;
         unit: root.unit;
-        open: root.menu-open;
+        open <=> root.menu-open;
         requested-x: root.menu-x;
         requested-y: root.menu-y;
         menu-width: 14.5 * root.unit;
