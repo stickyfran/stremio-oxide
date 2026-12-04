@@ -1300,14 +1300,6 @@ fn subtitles_update<E: Env + 'static>(
                             .and_then(|video_params| video_params.filename.clone())
                     });
 
-            if video_hash.is_none()
-                && video_size.is_none()
-                && video_filename.is_none()
-                && video_params.is_none()
-            {
-                return Effects::none().unchanged();
-            }
-
             resources_update_with_vector_content::<E, _>(
                 subtitles,
                 ResourcesAction::request(

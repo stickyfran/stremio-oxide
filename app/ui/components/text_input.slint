@@ -84,6 +84,8 @@ export component NativeTextField inherits Rectangle {
     in property <brush> surface-color: Theme.overlay-color;
     in property <brush> focus-color: Theme.primary-foreground;
     in property <brush> text-color: Theme.primary-foreground;
+    in property <bool> has-error: false;
+    in property <brush> error-color: Theme.danger;
     out property <bool> has-focus: field.has-focus;
     callback accepted;
     callback edited;
@@ -92,8 +94,8 @@ export component NativeTextField inherits Rectangle {
 
     height: 3.5 * root.unit;
     border-radius: Theme.border-radius;
-    border-width: field.has-focus ? Theme.focus-outline-size : 0px;
-    border-color: root.focus-color;
+    border-width: root.has-error ? max(1.5px, Theme.focus-outline-size) : (field.has-focus ? Theme.focus-outline-size : 0px);
+    border-color: root.has-error ? root.error-color : root.focus-color;
     background: root.surface-color;
     opacity: root.enabled ? 1 : 0.5;
 

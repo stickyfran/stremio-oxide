@@ -71,6 +71,7 @@ component FormSection inherits VerticalLayout {
         surface-color: #ffffff14;
         focus-color: #ffffff40;
         text-color: #ffffff;
+        has-error: root.error-message != "";
         text <=> root.email;
         placeholder-text: @tr("EMAIL" => "Email");
         accepted => { password-input.focus-input(); }
@@ -84,6 +85,7 @@ component FormSection inherits VerticalLayout {
         surface-color: #ffffff14;
         focus-color: #ffffff40;
         text-color: #ffffff;
+        has-error: root.error-message != "";
         text <=> root.password;
         placeholder-text: @tr("Password");
         input-type: InputType.password;
@@ -102,6 +104,7 @@ component FormSection inherits VerticalLayout {
         surface-color: #ffffff14;
         focus-color: #ffffff40;
         text-color: #ffffff;
+        has-error: root.error-message != "";
         text <=> root.confirm-password;
         placeholder-text: @tr("Confirm password");
         input-type: InputType.password;
@@ -159,12 +162,33 @@ component FormSection inherits VerticalLayout {
         }
     }
 
-    if (root.error-message != "") : Text {
-        text: root.error-message;
-        color: Theme.warning;
-        font-size: root.unit;
-        horizontal-alignment: center;
-        wrap: word-wrap;
+    if (root.error-message != "") : Rectangle {
+        height: max(2.6 * root.unit, auth-error-layout.preferred-height);
+        border-radius: 0.6 * root.unit;
+        background: Theme.danger.with-alpha(0.16);
+        border-width: 1px;
+        border-color: Theme.danger.with-alpha(0.5);
+
+        auth-error-layout := HorizontalLayout {
+            width: 100%;
+            padding-left: 0.85 * root.unit;
+            padding-right: 0.85 * root.unit;
+            padding-top: 0.5 * root.unit;
+            padding-bottom: 0.5 * root.unit;
+            alignment: start;
+            cross-axis-alignment: center;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.error-message;
+                color: #fca5a5;
+                font-size: 0.9 * root.unit;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
     }
 
     PillButton {
@@ -462,19 +486,40 @@ export component AuthPage inherits Rectangle {
                     border-radius: 0.75 * root.unit;
                     surface-color: Theme.overlay;
                     focus-color: Theme.overlay;
+                    has-error: root.reset-error != "";
                     text <=> root.reset-email;
                     placeholder-text: @tr("EMAIL" => "Email");
                     edited => { root.reset-error = ""; }
                     accepted => { root.send-password-reset(); }
                 }
 
-                if (root.reset-error != "") : Text {
-                    height: 2 * root.unit;
-                    text: root.reset-error;
-                    color: Theme.warning;
-                    font-size: 1.1 * root.unit;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if (root.reset-error != "") : Rectangle {
+                    height: max(2.4 * root.unit, reset-error-layout.preferred-height);
+                    border-radius: 0.6 * root.unit;
+                    background: Theme.danger.with-alpha(0.16);
+                    border-width: 1px;
+                    border-color: Theme.danger.with-alpha(0.5);
+
+                    reset-error-layout := HorizontalLayout {
+                        width: 100%;
+                        padding-left: 0.8 * root.unit;
+                        padding-right: 0.8 * root.unit;
+                        padding-top: 0.45 * root.unit;
+                        padding-bottom: 0.45 * root.unit;
+                        alignment: center;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.reset-error;
+                            color: #fca5a5;
+                            font-size: 0.9 * root.unit;
+                            font-weight: 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
 
                 Rectangle { vertical-stretch: 1; }
@@ -630,5 +675,6 @@ export component AuthPage inherits Rectangle {
             return;
         }
         root.request-password-reset(root.reset-email);
+        root.reset-open = false;
     }
 }

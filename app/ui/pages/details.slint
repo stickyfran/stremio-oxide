@@ -77,8 +77,11 @@ export component DetailsPage inherits Rectangle {
     callback open-external-url(string);
     in property <[StreamLink]> streams: [];
     in property <[string]> stream-providers: ["All"];
+    in property <[string]> stream-resolutions: ["Todas"];
     in property <int> stream-loading-count: 0;
     in-out property <string> active-stream-provider: "All";
+    in-out property <string> active-stream-resolution: "Todas";
+    in-out property <string> downloading-stream-id: "";
     in-out property <string> ranking-mode: "Smart";
     in-out property <bool> show-filtered: false;
     in property <bool> loading: false;
@@ -188,6 +191,8 @@ export component DetailsPage inherits Rectangle {
 
     changed item-title => {
         root.streams-revealed = false;
+        root.active-stream-resolution = "Todas";
+        root.downloading-stream-id = "";
     }
 
     changed in-stream-view => {
@@ -198,6 +203,7 @@ export component DetailsPage inherits Rectangle {
     changed streams => {
         if (root.streams.length == 0) {
             root.streams-revealed = false;
+            root.active-stream-resolution = "Todas";
         }
     }
 
@@ -207,7 +213,6 @@ export component DetailsPage inherits Rectangle {
             && root.streams.length > 0
             && (!root.is-series || root.in-stream-view);
         triggered => {
-            self.stop();
             root.download-modal-scope = root.pending-download-scope;
             root.download-modal-replace-active = root.pending-download-replace;
             root.download-modal-selection-id = "";
@@ -224,7 +229,6 @@ export component DetailsPage inherits Rectangle {
             && root.stream-loading-count == 0
             && !root.loading;
         triggered => {
-            self.stop();
             root.pending-download-scope = "";
             root.pending-download-replace = false;
         }
@@ -506,6 +510,51 @@ export component DetailsPage inherits Rectangle {
                     font-size: 0.9 * root.unit;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+            }
+
+            if ((!root.is-series || root.in-stream-view) && root.streams.length > 0 && root.stream-resolutions.length > 1) : Flickable {
+                height: 2.35 * root.unit;
+                interactive: self.viewport-width > self.width;
+                viewport-width: res-badges-row.preferred-width;
+                viewport-height: self.height;
+
+                res-badges-row := HorizontalLayout {
+                    x: 0.5 * root.unit;
+                    y: (parent.height - self.preferred-height) / 2;
+                    spacing: 0.45 * root.unit;
+                    padding-right: 1.0 * root.unit;
+
+                    for res in root.stream-resolutions : Rectangle {
+                        property <bool> is-active: root.active-stream-resolution == res;
+                        width: res-label.preferred-width + 1.3 * root.unit;
+                        height: 1.85 * root.unit;
+                        border-radius: 0.925 * root.unit;
+                        background: self.is-active
+                            ? Theme.text-primary
+                            : (res-touch.has-hover ? Theme.overlay-hover : Theme.control-background);
+                        border-width: 1px;
+                        border-color: self.is-active ? Theme.text-primary : Theme.divider;
+
+                        animate background { duration: 120ms; }
+                        animate border-color { duration: 120ms; }
+
+                        res-label := Text {
+                            text: res;
+                            color: parent.is-active ? Theme.background : Theme.text-secondary;
+                            font-size: 0.78 * root.unit;
+                            font-weight: parent.is-active ? 700 : 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        res-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.active-stream-resolution = res;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -802,13 +851,18 @@ export component DetailsPage inherits Rectangle {
                     private property <bool> matches-provider:
                         root.active-stream-provider == "All"
                             || stream.provider == root.active-stream-provider;
+                    private property <bool> matches-resolution:
+                        root.active-stream-resolution == "Todas"
+                            || stream.resolution-label == root.active-stream-resolution;
+                    private property <bool> matches-filters:
+                        self.matches-provider && self.matches-resolution;
                     width: parent.width;
-                    height: self.matches-provider ? 6.6 * root.unit : 0px;
+                    height: self.matches-filters ? 6.6 * root.unit : 0px;
                     clip: true;
                     background: transparent;
 
                     StreamRow {
-                        visible: stream-delegate.matches-provider;
+                        visible: stream-delegate.matches-filters;
                         x: 0px;
                         y: 0px;
                         width: parent.width;
@@ -830,14 +884,20 @@ export component DetailsPage inherits Rectangle {
                         filtered: stream.filtered;
                         thumbnail: stream.thumbnail;
                         progress: stream.progress;
+                        is-downloading: root.downloading-stream-id == stream.id;
                         play => { root.play-stream(stream.id); }
                         download => {
-                            root.download-modal-selection-id = stream.id;
-                            root.download-modal-stream-name = stream.name;
-                            root.download-modal-stream-details = stream.description;
-                            root.download-modal-scope = root.is-series ? "episode" : "movie";
-                            root.download-modal-replace-active = false;
-                            root.download-modal-open = true;
+                            if (!root.is-series) {
+                                root.downloading-stream-id = stream.id;
+                                root.start-download(stream.id, "movie", -1);
+                            } else {
+                                root.download-modal-selection-id = stream.id;
+                                root.download-modal-stream-name = stream.name;
+                                root.download-modal-stream-details = stream.description;
+                                root.download-modal-scope = "episode";
+                                root.download-modal-replace-active = false;
+                                root.download-modal-open = true;
+                            }
                         }
                         context-requested(x, y) => {
                             root.stream-context-x = x;

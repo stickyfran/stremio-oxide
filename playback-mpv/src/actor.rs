@@ -623,7 +623,7 @@ impl PlaybackRuntime {
         let omniphony_decoder_available = spatial_audio.omniphony_available();
         observe_properties(&client)?;
 
-        let (sender, receiver) = mpsc::sync_channel(128);
+        let (sender, receiver) = mpsc::sync_channel(512);
         let wake = Arc::new(ActorWake::default());
         client.set_wakeup_callback(
             Some(wakeup_actor),

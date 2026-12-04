@@ -24,9 +24,17 @@ export component StreamRow inherits Rectangle {
     in property <float> progress: 0;
     in property <bool> selected: false;
     in property <bool> selection-mode: false;
+    in property <bool> is-downloading: false;
     callback play;
     callback download;
     callback context-requested(length, length);
+
+    private property <bool> dl-pulse: false;
+    dl-pulse-timer := Timer {
+        interval: 600ms;
+        running: root.is-downloading;
+        triggered => { root.dl-pulse = !root.dl-pulse; }
+    }
 
     height: 6.2 * root.unit;
     border-radius: Theme.border-radius;
@@ -308,19 +316,27 @@ export component StreamRow inherits Rectangle {
                     width: 2.6 * root.unit;
                     height: 2.6 * root.unit;
                     border-radius: self.height / 2;
-                    background: self.pressed ? Theme.overlay-pressed : (self.has-hover ? Theme.overlay-hover : Theme.overlay-color);
-                    accessible-name: @tr("DOWNLOAD" => "Descargar");
+                    enabled: !root.is-downloading;
+                    background: root.is-downloading
+                        ? Theme.overlay-pressed
+                        : (self.pressed ? Theme.overlay-pressed : (self.has-hover ? Theme.overlay-hover : Theme.overlay-color));
+                    border-width: root.is-downloading ? 1.5px : 0px;
+                    border-color: root.dl-pulse ? Theme.text-primary : Theme.text-primary.with-alpha(0.35);
+                    accessible-name: root.is-downloading ? @tr("DOWNLOADING" => "Descargando") : @tr("DOWNLOAD" => "Descargar");
                     changed has-hover => { root.download-hovered = self.has-hover; }
                     clicked => { root.download(); }
+                    animate border-color { duration: 500ms; easing: ease-in-out; }
 
                     Image {
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
+                        y: (parent.height - self.height) / 2 + (root.is-downloading ? (root.dl-pulse ? 2px : -2px) : 0px);
                         width: 1.25 * root.unit;
                         height: 1.25 * root.unit;
                         source: @image-url("../assets/images/icons/download.svg");
                         colorize: Theme.text-primary;
+                        opacity: root.is-downloading ? (root.dl-pulse ? 1.0 : 0.45) : 1.0;
                         image-fit: contain;
+                        animate y, opacity { duration: 500ms; easing: ease-in-out; }
                     }
                 }
 

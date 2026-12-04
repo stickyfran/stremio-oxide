@@ -406,13 +406,17 @@ export component PlayerPage inherits Rectangle {
         root.pip-has-pointer = false;
         root.pip-volume-open = false;
         pip-hide-timer.stop();
+        pip-inactivity-timer.stop();
         pip-vol-hide-timer.stop();
     }
 
     changed pip-cursor-left-nonce => {
         root.pip-pointer-in-window = false;
+        root.pip-has-pointer = false;
         root.pip-volume-open = false;
-        pip-hide-timer.restart();
+        pip-hide-timer.stop();
+        pip-inactivity-timer.stop();
+        pip-vol-hide-timer.stop();
     }
 
     pip-hide-timer := Timer {
@@ -423,6 +427,20 @@ export component PlayerPage inherits Rectangle {
             if (!root.pip-pointer-in-window) {
                 root.pip-has-pointer = false;
             }
+        }
+    }
+
+    // Fallback inactivity timer: if the OS/compositor does not deliver
+    // CursorLeft (e.g. unfocused borderless window), hide PiP controls
+    // after 2s without pointer activity.
+    pip-inactivity-timer := Timer {
+        interval: 2000ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.pip-pointer-in-window = false;
+            root.pip-has-pointer = false;
+            root.pip-volume-open = false;
         }
     }
 
@@ -439,6 +457,7 @@ export component PlayerPage inherits Rectangle {
         root.pip-pointer-in-window = true;
         root.pip-has-pointer = true;
         pip-hide-timer.stop();
+        pip-inactivity-timer.restart();
     }
 
     function pip-report-pointer-leave() {

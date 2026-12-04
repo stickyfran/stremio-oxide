@@ -143,11 +143,11 @@ fn main() -> anyhow::Result<()> {
     match result {
         Ok(()) => {
             tracing::info!("stremio-native exited cleanly, terminating process");
-            std::process::exit(0);
+            force_terminate_process(0);
         }
         Err(ref error) => {
             tracing::error!(%error, "stremio-native exited with error");
-            std::process::exit(1);
+            force_terminate_process(1);
         }
     }
 }
@@ -233,6 +233,7 @@ async fn run_app(
     // 5. Initialize Slint MainWindow UI
     let ui = MainWindow::new()?;
     window_style::register_embedded_fonts(ui.window());
+    models::settings::init_startup_language(&ui).await;
     if let Some(ref email) = early_auth.username {
         ui.set_username(email.as_str().into());
         let avatar_letter = email
@@ -437,6 +438,25 @@ async fn run_app(
     installer_result
 }
 
+/// Terminates the process without running `DllMain` / `atexit` destructors on
+/// Windows, which can otherwise deadlock under the loader lock when native DLLs
+/// (such as `libmpv` or GPU drivers) still have background threads alive.
+fn force_terminate_process(code: i32) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(windows)]
+    {
+        unsafe {
+            windows_sys::Win32::System::Threading::TerminateProcess(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                code as u32,
+            );
+        }
+    }
+    std::process::exit(code);
+}
+
 /// Terminates the process after `grace` even if orderly shutdown stalls.
 pub(crate) fn spawn_exit_watchdog(grace: Duration) {
     static WATCHDOG_STARTED: std::sync::Once = std::sync::Once::new();
@@ -446,7 +466,7 @@ pub(crate) fn spawn_exit_watchdog(grace: Duration) {
             .spawn(move || {
                 std::thread::sleep(grace);
                 tracing::warn!("orderly shutdown exceeded its grace period; forcing process exit");
-                std::process::exit(0);
+                force_terminate_process(0);
             });
     });
 }
@@ -1525,6 +1545,9 @@ fn setup_live_profile_switch(
                             ui.set_stream_links(Default::default());
                             ui.set_detail_stream_providers(slint::ModelRc::new(
                                 slint::VecModel::from(vec!["All".into()]),
+                            ));
+                            ui.set_detail_stream_resolutions(slint::ModelRc::new(
+                                slint::VecModel::from(vec!["Todas".into()]),
                             ));
                             ui.set_show_profile_picker(false);
                             ui.set_profile_picker_error("".into());

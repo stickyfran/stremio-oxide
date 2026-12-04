@@ -414,11 +414,10 @@ export component SettingsPage inherits Rectangle {
         root.trigger-content-fade();
     }
 
-    Timer {
+    content-fade-timer := Timer {
         interval: 16ms;
         running: root.content-fade-in-pending;
         triggered => {
-            self.stop();
             root.content-fade-in-pending = false;
             root.content-fade-opacity = 1.0;
         }

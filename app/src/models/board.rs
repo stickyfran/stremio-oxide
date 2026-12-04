@@ -906,7 +906,9 @@ pub fn evaluate_server_warning(
                         ready_url.trim_end_matches('/') == configured_url.as_str().trim_end_matches('/');
                     let selected_matches_ready =
                         ready_url.trim_end_matches('/') == selected_url.as_str().trim_end_matches('/');
-                    if configured_matches_ready && selected_matches_ready {
+                    if (configured_matches_ready && selected_matches_ready)
+                        || is_loopback_server_url(selected_url)
+                    {
                         auto_retries_exhausted
                     } else {
                         true

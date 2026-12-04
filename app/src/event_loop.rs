@@ -92,6 +92,7 @@ pub(crate) fn project_stream_selection_views(
         })
         .collect();
     let mut providers = vec![slint::SharedString::from("All")];
+    let mut resolution_set: Vec<String> = Vec::new();
     for stream in &stream_links {
         if !providers
             .iter()
@@ -99,7 +100,24 @@ pub(crate) fn project_stream_selection_views(
         {
             providers.push(stream.provider.clone());
         }
+        let res = stream.resolution_label.as_str();
+        if !res.is_empty() && !resolution_set.iter().any(|r| r == res) {
+            resolution_set.push(res.to_owned());
+        }
     }
+    resolution_set.sort_by_key(|r| match r.as_str() {
+        "8K" => 0,
+        "4K" => 1,
+        "1440p" => 2,
+        "1080p" => 3,
+        "720p" => 4,
+        "480p" => 5,
+        "360p" => 6,
+        "LOCAL" => 100,
+        _ => 50,
+    });
+    let mut resolutions = vec![slint::SharedString::from("Todas")];
+    resolutions.extend(resolution_set.into_iter().map(slint::SharedString::from));
     let current_streams = ui.get_stream_links();
     if let Err(stream_links) = update_vec_model_with(&current_streams, stream_links, |a, b| {
         a.id == b.id
@@ -118,6 +136,10 @@ pub(crate) fn project_stream_selection_views(
     let current_providers = ui.get_detail_stream_providers();
     if let Err(providers) = update_vec_model_eq(&current_providers, providers) {
         ui.set_detail_stream_providers(slint::ModelRc::new(slint::VecModel::from(providers)));
+    }
+    let current_resolutions = ui.get_detail_stream_resolutions();
+    if let Err(resolutions) = update_vec_model_eq(&current_resolutions, resolutions) {
+        ui.set_detail_stream_resolutions(slint::ModelRc::new(slint::VecModel::from(resolutions)));
     }
 }
 
@@ -663,6 +685,7 @@ pub fn start_event_loop(
                     .then(|| models::board::should_show_server_warning(&model, &server_readiness));
                     let should_auto_reload_server = if fields
                         .contains(&AppModelField::StreamingServer)
+                        || fields.contains(&AppModelField::Ctx)
                     {
                         match &model.streaming_server.settings {
                             Loadable::Ready(_) => {
@@ -671,13 +694,24 @@ pub fn start_event_loop(
                             }
                             Loadable::Err(_) => {
                                 server_readiness.is_ready()
-                                    && model
+                                    && (model
                                         .streaming_server
                                         .selected
                                         .transport_url
                                         .as_str()
                                         .trim_end_matches('/')
                                         == server_readiness.current_url().trim_end_matches('/')
+                                        || model
+                                            .streaming_server
+                                            .selected
+                                            .transport_url
+                                            .host_str()
+                                            .is_some_and(|h| {
+                                                let h = h.trim_start_matches('[').trim_end_matches(']');
+                                                h.eq_ignore_ascii_case("localhost")
+                                                    || h.parse::<std::net::IpAddr>()
+                                                        .is_ok_and(|ip| ip.is_loopback())
+                                            }))
                             }
                             Loadable::Loading => false,
                         }

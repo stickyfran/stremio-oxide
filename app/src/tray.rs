@@ -231,7 +231,7 @@ pub(crate) fn install_close_handler(ui: &MainWindow) {
                 tracing::info!("main window close requested application shutdown");
             }
             request_application_quit();
-            CloseRequestResponse::KeepWindowShown
+            CloseRequestResponse::HideWindow
         } else {
             if let Some(ui) = ui_weak.upgrade() {
                 pause_playback_for_tray(&ui);

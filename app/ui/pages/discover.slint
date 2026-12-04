@@ -165,7 +165,6 @@ export component DiscoverPage inherits Rectangle {
         interval: 16ms;
         running: root.grid-fade-in-pending;
         triggered => {
-            self.stop();
             root.grid-fade-in-pending = false;
             root.grid-fade-opacity = 1.0;
         }

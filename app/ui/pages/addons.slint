@@ -671,20 +671,22 @@ export component AddonsPage inherits Rectangle {
     }
 
     if (root.details-open) : Rectangle {
-        background: transparent;
+        background: #00000099;
         z: 220;
 
         TouchArea { clicked => { root.close-addon-details(); } }
 
         Rectangle {
-            width: root.width < 700px ? 0.92 * root.width : 42 * root.unit;
-            height: min(38 * root.unit, root.height - 4 * root.unit);
+            width: root.width < 760px ? 0.92 * root.width : 46 * root.unit;
+            height: min(40 * root.unit, root.height - 4 * root.unit);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: root.unit;
             border-width: 1px;
             border-color: Theme.card-border;
             background: Theme.modal-background;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #000000a0;
             clip: true;
 
             TouchArea { clicked => { } }
@@ -791,36 +793,47 @@ export component AddonsPage inherits Rectangle {
                                 if (root.details-addon.adult) : Rectangle {
                                     width: 4.5 * root.unit;
                                     border-radius: self.height / 2;
-                                    background: Theme.danger.with-alpha(0.3);
-                                    Text { width: parent.width; height: parent.height; text: "18+"; color: Theme.danger; font-size: 0.85 * root.unit; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    background: Theme.control-background;
+                                    border-width: 1px;
+                                    border-color: Theme.divider;
+                                    Text { width: parent.width; height: parent.height; text: "18+"; color: Theme.text-secondary; font-size: 0.85 * root.unit; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 if (root.details-addon.p2p) : Rectangle {
                                     width: 4.5 * root.unit;
                                     border-radius: self.height / 2;
-                                    background: Theme.warning.with-alpha(0.25);
-                                    Text { width: parent.width; height: parent.height; text: "P2P"; color: Theme.warning; font-size: 0.85 * root.unit; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    background: Theme.control-background;
+                                    border-width: 1px;
+                                    border-color: Theme.divider;
+                                    Text { width: parent.width; height: parent.height; text: "P2P"; color: Theme.text-secondary; font-size: 0.85 * root.unit; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
                         }
                     }
 
                     Rectangle {
-                        height: 4 * root.unit;
+                        height: max(3.2 * root.unit, addon-warning-layout.preferred-height);
                         border-radius: Theme.border-radius;
-                        background: Theme.warning.with-alpha(0.12);
+                        background: Theme.overlay-color;
                         border-width: 1px;
-                        border-color: Theme.warning.with-alpha(0.45);
-                        Text {
-                            x: root.unit;
-                            y: 0.5 * root.unit;
-                            width: parent.width - 2 * root.unit;
-                            height: parent.height - root.unit;
-                            text: @tr("Community addons are created and maintained by third-party developers. Use them at your own discretion.");
-                            color: Theme.primary-foreground;
-                            opacity: 0.75;
-                            font-size: 0.9 * root.unit;
-                            wrap: word-wrap;
-                            vertical-alignment: center;
+                        border-color: Theme.divider;
+
+                        addon-warning-layout := HorizontalLayout {
+                            width: 100%;
+                            padding-left: root.unit;
+                            padding-right: root.unit;
+                            padding-top: 0.6 * root.unit;
+                            padding-bottom: 0.6 * root.unit;
+                            alignment: start;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: @tr("Community addons are created and maintained by third-party developers. Use them at your own discretion.");
+                                color: Theme.text-secondary;
+                                font-size: 0.9 * root.unit;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
                         }
                     }
 
@@ -839,38 +852,27 @@ export component AddonsPage inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    height: 3.5 * root.unit;
-                    spacing: root.unit;
-
-                    Rectangle { horizontal-stretch: 1; }
+                    height: 3.25 * root.unit;
+                    spacing: 0.65 * root.unit;
 
                     PillButton {
-                        width: 9 * root.unit;
+                        width: 7.5 * root.unit;
                         unit: root.unit;
                         label: @tr("BUTTON_CANCEL" => "Cancel");
                         outlined: true;
                         clicked => { root.close-addon-details(); }
                     }
 
-                    if (root.details-configurable) : PillButton {
-                        width: 12 * root.unit;
-                        unit: root.unit;
-                        label: @tr("ADDON_CONFIGURE" => "Configure");
-                        show-icon: true;
-                        use-svg-icon: true;
-                        icon-source: @image-url("../assets/images/icons/settings.svg");
-                        surface-color: transparent;
-                        idle-opacity: 0.35;
-                        clicked => { root.configure-addon(root.details-addon.configuration-url); }
-                    }
+                    Rectangle { horizontal-stretch: 1; }
 
                     PillButton {
-                        width: 10 * root.unit;
+                        width: 9.5 * root.unit;
                         unit: root.unit;
                         label: @tr("Share addon");
                         show-icon: true;
                         use-svg-icon: true;
                         icon-source: @image-url("../assets/images/icons/share.svg");
+                        outlined: true;
                         clicked => {
                             root.share-url = root.details-addon.transport-url;
                             root.share-title = root.details-addon.name;
@@ -878,9 +880,20 @@ export component AddonsPage inherits Rectangle {
                         }
                     }
 
+                    if (root.details-configurable) : PillButton {
+                        width: 9.5 * root.unit;
+                        unit: root.unit;
+                        label: @tr("ADDON_CONFIGURE" => "Configure");
+                        show-icon: true;
+                        use-svg-icon: true;
+                        icon-source: @image-url("../assets/images/icons/settings.svg");
+                        outlined: true;
+                        clicked => { root.configure-addon(root.details-addon.configuration-url); }
+                    }
+
                     if (!root.details-loading && root.details-error == "" &&
                         (root.details-addon.is-installed || !root.details-configuration-required)) : PillButton {
-                        width: 12 * root.unit;
+                        width: 10 * root.unit;
                         unit: root.unit;
                         label: root.details-addon.is-installed ? @tr("ADDON_UNINSTALL" => "Uninstall") : @tr("ADDON_INSTALL" => "Install");
                         show-icon: true;
@@ -889,9 +902,7 @@ export component AddonsPage inherits Rectangle {
                             ? @image-url("../assets/images/icons/delete.svg")
                             : @image-url("../assets/images/icons/add.svg");
                         primary: !root.details-addon.is-installed;
-                        accent-color: Theme.success;
-                        surface-color: transparent;
-                        idle-opacity: root.details-addon.is-installed ? 0.35 : 1;
+                        outlined: root.details-addon.is-installed;
                         clicked => {
                             if (root.details-addon.is-installed) {
                                 root.uninstall-addon(root.details-addon.transport-url);

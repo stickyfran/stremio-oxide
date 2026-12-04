@@ -32,7 +32,6 @@ export component DelayedRenderer inherits Rectangle {
         interval: root.delay;
         running: root.enabled && !root.ready;
         triggered => {
-            self.stop();
             root.ready = true;
             root.became-ready();
         }

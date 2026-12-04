@@ -2642,7 +2642,15 @@ pub async fn fetch_and_enqueue_subtitles(
         }
     }
 
-    // 2. OS system language (e.g., es_AR.UTF-8 -> es)
+    // 2. OS system language (e.g., es_AR.UTF-8 / es-AR -> es)
+    if let Some(sys_loc) = sys_locale::get_locale() {
+        if let Some(code) = sys_loc.split(['_', '.', '-', '@']).next() {
+            let norm = normalize_lang_canonical(code);
+            if !norm.is_empty() && norm != "c" && norm != "posix" && !target_langs.iter().any(|t| matches_lang(&norm, t)) {
+                target_langs.push(norm);
+            }
+        }
+    }
     for var_name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(sys_lang) = std::env::var(var_name) {
             if let Some(code) = sys_lang.split(['_', '.', '-', '@']).next() {
@@ -2740,7 +2748,23 @@ pub async fn fetch_and_enqueue_subtitles(
     }
 
     for target in &target_langs {
-        if let Some((_, sub_url)) = all_subs.iter().find(|(l, _)| matches_lang(l, target)) {
+        let mut chosen_url: Option<String> = None;
+        for (l, sub_url) in all_subs.iter().filter(|(l, _)| matches_lang(l, target)).take(3) {
+            let _ = l;
+            if let Ok(resp) = client.head(sub_url).timeout(Duration::from_secs(4)).send().await {
+                if resp.status().is_success() {
+                    chosen_url = Some(sub_url.clone());
+                    break;
+                }
+            }
+        }
+        if chosen_url.is_none() {
+            chosen_url = all_subs
+                .iter()
+                .find(|(l, _)| matches_lang(l, target))
+                .map(|(_, u)| u.clone());
+        }
+        if let Some(sub_url) = chosen_url {
             let filename = format!(
                 "{}.{}.srt",
                 parent_job

@@ -453,6 +453,7 @@ export component MainWindow inherits Window {
     in-out property <[StreamLink]> stream-links: [];
     in-out property <bool> player-show-episode-streams: false;
     in-out property <[string]> detail-stream-providers: ["All"];
+    in-out property <[string]> detail-stream-resolutions: ["Todas"];
     in-out property <int> detail-stream-loading-count: 0;
     in-out property <string> detail-ranking-mode: "Smart";
     in-out property <bool> detail-show-filtered: false;
@@ -2592,6 +2593,7 @@ export component MainWindow inherits Window {
                     || root.debug-preview-state == "details-loading")
                 ? [] : stream-links;
             stream-providers: detail-stream-providers;
+            stream-resolutions: detail-stream-resolutions;
             ranking-mode <=> root.detail-ranking-mode;
             show-filtered <=> root.detail-show-filtered;
             stream-loading-count: root.debug-preview-enabled && root.debug-preview-page == 7

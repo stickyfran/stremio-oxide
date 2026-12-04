@@ -704,8 +704,11 @@ fn audio_language_options() -> slint::ModelRc<slint::SharedString> {
     slint::ModelRc::new(slint::VecModel::from(names))
 }
 
-fn interface_language_options() -> slint::ModelRc<slint::SharedString> {
-    let preferred_locale = sys_locale::get_locale()
+static HAS_EXPLICIT_INTERFACE_LANGUAGE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn default_os_locale() -> &'static str {
+    sys_locale::get_locale()
         .map(|locale| locale.replace('_', "-"))
         .and_then(|locale| {
             INTERFACE_LANGUAGES
@@ -722,7 +725,34 @@ fn interface_language_options() -> slint::ModelRc<slint::SharedString> {
                 })
         })
         .map(|language| language.locale)
-        .unwrap_or("en-US");
+        .unwrap_or("en-US")
+}
+
+pub async fn init_startup_language(ui: &MainWindow) {
+    let saved = crate::db::get_setting("interface_language")
+        .await
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+
+    let effective = if let Some(saved) = saved {
+        HAS_EXPLICIT_INTERFACE_LANGUAGE.store(true, std::sync::atomic::Ordering::Release);
+        saved
+    } else {
+        default_os_locale().to_owned()
+    };
+
+    let locale = map_interface_language_to_locale(&effective);
+    crate::localization::set_active_locale(locale);
+    if let Err(error) = slint::select_bundled_translation(locale) {
+        tracing::error!(%error, %locale, "failed to select bundled translation on startup");
+    }
+    ui.set_settings_interface_language(language_display(&effective).into());
+}
+
+fn interface_language_options() -> slint::ModelRc<slint::SharedString> {
+    let preferred_locale = default_os_locale();
 
     let mut languages = INTERFACE_LANGUAGES.iter().collect::<Vec<_>>();
     languages.sort_by_key(|language| language.name.to_lowercase());
@@ -1091,6 +1121,7 @@ pub fn setup(
             let rt = runtime.clone();
             let lang = interface_language_code(lang.as_str());
             let locale = map_interface_language_to_locale(&lang);
+            HAS_EXPLICIT_INTERFACE_LANGUAGE.store(true, std::sync::atomic::Ordering::Release);
             crate::localization::set_active_locale(locale);
             if let Err(error) = slint::select_bundled_translation(locale) {
                 tracing::error!(%error, %locale, "failed to select bundled translation on language change");
@@ -1778,12 +1809,21 @@ pub fn sync(
     streaming_settings: Option<&StreamingServerSettings>,
 ) {
     let _span = tracing::info_span!("apply_ui_settings").entered();
-    let locale = map_interface_language_to_locale(&settings.interface_language);
+    let effective_language = if !HAS_EXPLICIT_INTERFACE_LANGUAGE
+        .load(std::sync::atomic::Ordering::Acquire)
+        && (settings.interface_language.trim().is_empty()
+            || settings.interface_language.eq_ignore_ascii_case("eng"))
+    {
+        default_os_locale()
+    } else {
+        settings.interface_language.as_str()
+    };
+    let locale = map_interface_language_to_locale(effective_language);
     crate::localization::set_active_locale(locale);
     if let Err(error) = slint::select_bundled_translation(locale) {
         tracing::error!(%error, %locale, "failed to select bundled translation on sync");
     }
-    ui.set_settings_interface_language(language_display(&settings.interface_language).into());
+    ui.set_settings_interface_language(language_display(effective_language).into());
     ui.set_settings_subtitles_language(
         settings
             .subtitles_language

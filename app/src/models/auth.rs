@@ -88,6 +88,17 @@ pub fn setup(ui: &MainWindow, runtime: &Arc<Runtime<DesktopEnv, AppModel>>) {
                 }
                 return;
             }
+            if password.as_str().trim().is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let msg = if crate::localization::is_spanish() {
+                        "Ingresá tu contraseña."
+                    } else {
+                        "Please enter a valid password"
+                    };
+                    ui.set_error_message(msg.into());
+                }
+                return;
+            }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_loading(true);
                 ui.set_error_message("".into());
@@ -119,6 +130,17 @@ pub fn setup(ui: &MainWindow, runtime: &Arc<Runtime<DesktopEnv, AppModel>>) {
                         "Ingresá un correo electrónico válido."
                     } else {
                         "Please enter a valid email address"
+                    };
+                    ui.set_error_message(msg.into());
+                }
+                return;
+            }
+            if password.as_str().trim().is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let msg = if crate::localization::is_spanish() {
+                        "Ingresá tu contraseña."
+                    } else {
+                        "Please enter a valid password"
                     };
                     ui.set_error_message(msg.into());
                 }
@@ -293,22 +315,23 @@ pub fn setup(ui: &MainWindow, runtime: &Arc<Runtime<DesktopEnv, AppModel>>) {
     });
 
     ui.on_request_password_reset({
+        let ui_weak = ui_weak.clone();
         move |email| {
-            if !is_valid_email(email.as_str()) {
+            let trimmed = email.as_str().trim();
+            if !is_valid_email(trimmed) {
                 tracing::warn!(%email, "ignored password reset for an invalid email address");
+                if let Some(ui) = ui_weak.upgrade() {
+                    let msg = if crate::localization::is_spanish() {
+                        "Ingresá un correo electrónico válido."
+                    } else {
+                        "Please enter a valid email address"
+                    };
+                    ui.set_error_message(msg.into());
+                }
                 return;
             }
-            let mut reset_url = match url::Url::parse(&format!("{STREMIO_URL}/reset-password/")) {
-                Ok(url) => url,
-                Err(error) => {
-                    tracing::error!(%error, "invalid Stremio password-reset base URL");
-                    return;
-                }
-            };
-            if let Ok(mut path) = reset_url.path_segments_mut() {
-                path.push(email.as_str());
-            }
-            if let Err(error) = open::that(reset_url.as_str()) {
+            let reset_url = format!("{STREMIO_URL}/reset-password/{trimmed}");
+            if let Err(error) = open::that(&reset_url) {
                 tracing::warn!(%error, "could not open the password-reset URL");
             }
         }

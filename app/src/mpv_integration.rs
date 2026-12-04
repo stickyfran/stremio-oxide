@@ -505,26 +505,143 @@ fn collect_player_subtitles(
     subtitles
 }
 
+fn subtitle_cache_path(url: &str) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut hasher);
+    let hash = hasher.finish();
+    let ext = url
+        .split('?')
+        .next()
+        .and_then(|path| path.rsplit('.').next())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa" | "sub"))
+        .unwrap_or_else(|| "srt".to_owned());
+    std::env::temp_dir()
+        .join("stremio-subtitles")
+        .join(format!("{hash:016x}.{ext}"))
+}
+
 fn send_external_subtitles(
     controller: &PlaybackController,
     subtitles: Vec<ExternalSubtitle>,
     ui: &slint::Weak<MainWindow>,
 ) {
+    if subtitles.is_empty() {
+        return;
+    }
     // Recorded here rather than at the call sites: subtitles reach MPV both
     // from `sync_player` and from the file-loaded handler, and only tracks whose
     // origin was registered can show their add-on name in the menu.
     record_subtitle_origins(&subtitles);
+
+    let mut remote_subtitles = Vec::new();
     for subtitle in subtitles {
-        send_or_show(
-            controller,
-            PlaybackCommand::AddSubtitle {
-                url: subtitle.url,
-                title: subtitle.title,
-                language: subtitle.language,
-            },
-            ui,
-        );
+        if subtitle.url.starts_with("http://") || subtitle.url.starts_with("https://") {
+            remote_subtitles.push(subtitle);
+        } else {
+            send_or_show(
+                controller,
+                PlaybackCommand::AddSubtitle {
+                    url: subtitle.url,
+                    title: subtitle.title,
+                    language: subtitle.language,
+                },
+                ui,
+            );
+        }
     }
+
+    if remote_subtitles.is_empty() {
+        return;
+    }
+
+    // Pre-fetch HTTPS/HTTP subtitles in Rust (reqwest) with bounded concurrency
+    // instead of letting libmpv/ffmpeg fire 50-150+ simultaneous requests, which
+    // avoids Windows libmpv TLS/CA failures and OpenSubtitles rate-limiting.
+    let controller = controller.clone();
+    let ui = ui.clone();
+    tokio::spawn(async move {
+        static SUBTITLE_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let client = SUBTITLE_CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            })
+            .clone();
+        let cache_dir = std::env::temp_dir().join("stremio-subtitles");
+        let _ = tokio::fs::create_dir_all(&cache_dir).await;
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+
+        for subtitle in remote_subtitles {
+            let permit = match semaphore.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => break,
+            };
+            let client = client.clone();
+            let controller = controller.clone();
+            let ui = ui.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                let local_path = subtitle_cache_path(&subtitle.url);
+                let cached = tokio::fs::metadata(&local_path)
+                    .await
+                    .is_ok_and(|meta| meta.len() > 0);
+                let resolved_url = if cached {
+                    local_path.to_string_lossy().into_owned()
+                } else {
+                    match client.get(&subtitle.url).send().await {
+                        Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                            Ok(bytes) if !bytes.is_empty() => {
+                                if tokio::fs::write(&local_path, &bytes).await.is_ok() {
+                                    local_path.to_string_lossy().into_owned()
+                                } else {
+                                    subtitle.url.clone()
+                                }
+                            }
+                            _ => return,
+                        },
+                        Ok(resp) => {
+                            tracing::debug!(
+                                url = %subtitle.url,
+                                status = %resp.status(),
+                                "skipping unreachable external subtitle"
+                            );
+                            return;
+                        }
+                        Err(error) => {
+                            tracing::debug!(
+                                url = %subtitle.url,
+                                %error,
+                                "failed to fetch external subtitle"
+                            );
+                            return;
+                        }
+                    }
+                };
+
+                {
+                    let mut origins = subtitle_origins()
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    origins.insert(resolved_url.clone(), subtitle.origin.clone());
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    send_or_show(
+                        &controller,
+                        PlaybackCommand::AddSubtitle {
+                            url: resolved_url,
+                            title: subtitle.title,
+                            language: subtitle.language,
+                        },
+                        &ui,
+                    );
+                });
+            });
+        }
+    });
 }
 
 #[derive(Clone)]
