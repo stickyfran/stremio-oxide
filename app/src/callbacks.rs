@@ -591,7 +591,9 @@ pub fn setup_ui_callbacks(
 
                     // Tier 1: Torrent pack fast-path (single info_hash containing multiple episode files).
                     if let stremio_core::types::resource::StreamSource::Torrent {
-                        info_hash, ..
+                        info_hash,
+                        announce,
+                        ..
                     } = &selected.stream.source
                     {
                         let info_hash_hex = hex::encode(info_hash);
@@ -599,13 +601,13 @@ pub fn setup_ui_callbacks(
                         let create_url = format!("{server_trimmed}/{info_hash_hex}/create");
                         let _ = client
                             .post(&create_url)
-                            .json(&serde_json::json!({}))
-                            .timeout(std::time::Duration::from_secs(3))
+                            .json(&serde_json::json!({ "announce": announce }))
+                            .timeout(std::time::Duration::from_secs(5))
                             .send()
                             .await;
 
                         let mut file_list: Option<Vec<serde_json::Value>> = None;
-                        for _ in 0..6 {
+                        for _ in 0..16 {
                             if let Ok(resp) = client
                                 .get(&stats_url)
                                 .timeout(std::time::Duration::from_secs(3))

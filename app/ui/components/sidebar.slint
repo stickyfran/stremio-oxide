@@ -8,9 +8,19 @@ export component NavTabButton inherits Rectangle {
     in property <image> logo-source;
     in property <bool> has-logo: false;
     in property <bool> selected: false;
+    in property <int> badge-count: 0;
     in property <length> unit: Theme.root-font-size;
     callback clicked;
     callback double-clicked;
+
+    private property <bool> badge-pulse: false;
+    Timer {
+        interval: 650ms;
+        running: root.badge-count > 0;
+        triggered => {
+            root.badge-pulse = !root.badge-pulse;
+        }
+    }
 
     property <length> item-size: max(3.5 * root.unit, 4.8 * root.unit);
     width: root.item-size;
@@ -32,7 +42,8 @@ export component NavTabButton inherits Rectangle {
 
     Image {
         x: (parent.width - self.width) / 2;
-        y: root.selected || button.has-hover ? 0.5 * root.unit : (parent.height - self.height) / 2;
+        y: (root.selected || button.has-hover ? 0.5 * root.unit : (parent.height - self.height) / 2)
+            + (root.badge-count > 0 && root.badge-pulse ? 0.12 * root.unit : 0px);
         width: 2.2 * root.unit;
         height: 2.2 * root.unit;
         source: root.has-logo
@@ -41,10 +52,35 @@ export component NavTabButton inherits Rectangle {
         colorize: root.has-logo
             ? transparent
             : (root.selected ? Theme.primary-accent : Theme.primary-foreground);
-        opacity: root.has-logo ? 1 : (root.selected ? 1 : (button.has-hover ? 0.95 : 0.80));
+        opacity: root.has-logo
+            ? 1
+            : (root.badge-count > 0
+                ? (root.badge-pulse ? 1.0 : 0.65)
+                : (root.selected ? 1 : (button.has-hover ? 0.95 : 0.80)));
         image-fit: contain;
 
-        animate y { duration: Theme.motion-fast; }
+        animate y, opacity { duration: Theme.motion-fast; }
+    }
+
+    if (root.badge-count > 0) : Rectangle {
+        z: 15;
+        x: parent.width - self.width - 0.55 * root.unit;
+        y: 0.35 * root.unit;
+        width: max(1.25 * root.unit, badge-txt.preferred-width + 0.55 * root.unit);
+        height: 1.25 * root.unit;
+        border-radius: self.height / 2;
+        background: #f4f5f7;
+        border-width: 1px;
+        border-color: #0e0f12;
+
+        badge-txt := Text {
+            text: root.badge-count > 99 ? "99+" : root.badge-count;
+            color: #0e0f12;
+            font-size: 0.68 * root.unit;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     if (root.selected || button.has-hover) : Text {
@@ -71,6 +107,7 @@ export component Sidebar inherits Rectangle {
     in property <int> active-tab;
     in property <length> unit: Theme.root-font-size;
     in property <string> server-status: "Offline";
+    in property <int> downloads-active-count: 0;
     in property <string> username: "";
     in property <string> avatar-letter: "U";
 
@@ -163,6 +200,7 @@ export component Sidebar inherits Rectangle {
                 icon-source: @image-url("../assets/images/icons/download.svg");
                 active-icon-source: @image-url("../assets/images/icons/download.svg");
                 selected: root.active-tab == 7;
+                badge-count: root.downloads-active-count;
                 clicked => { root.change-tab(7); }
                 double-clicked => { root.tab-double-clicked(7); }
             }

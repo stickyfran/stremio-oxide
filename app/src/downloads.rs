@@ -2500,17 +2500,58 @@ impl DownloadManager {
             .await
             .map(|metadata| metadata.len())
             .unwrap_or_default();
-        let mut request = self.client.get(&source.url);
-        for (name, value) in &source.headers {
-            request = request.header(name, value);
-        }
-        if resume_from > 0 {
-            request = request.header(RANGE, format!("bytes={resume_from}-"));
-        }
-        let response = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Ok(()),
-            resp = request.send() => resp.map_err(|_| DownloadError::Network)?,
+        let is_local_server = url::Url::parse(&source.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .is_some_and(|h| {
+                let h = h.trim_start_matches('[').trim_end_matches(']');
+                h.eq_ignore_ascii_case("localhost")
+                    || h.parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            });
+        let chunk_timeout = if is_local_server {
+            Duration::from_secs(240)
+        } else {
+            Duration::from_secs(45)
+        };
+
+        let mut attempts = 0usize;
+        let response = loop {
+            let mut request = self.client.get(&source.url);
+            for (name, value) in &source.headers {
+                request = request.header(name, value);
+            }
+            if resume_from > 0 {
+                request = request.header(RANGE, format!("bytes={resume_from}-"));
+            }
+            let resp = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Ok(()),
+                resp = request.send() => resp.map_err(|_| DownloadError::Network)?,
+            };
+            if resp.status() == StatusCode::SERVICE_UNAVAILABLE && attempts < 12 {
+                attempts += 1;
+                let retry_secs = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .unwrap_or(3)
+                    .clamp(1, 10);
+                tracing::debug!(
+                    job_id = %job.id,
+                    attempt = attempts,
+                    retry_secs,
+                    "Streaming server returned 503 while resolving torrent metadata; retrying"
+                );
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Ok(()),
+                    _ = tokio::time::sleep(Duration::from_secs(retry_secs)) => {}
+                }
+                continue;
+            }
+            break resp;
         };
         if !response.status().is_success() {
             return Err(DownloadError::HttpStatus(response.status().as_u16()));
@@ -2599,12 +2640,12 @@ impl DownloadManager {
                     let _ = update_bytes_only(&job.id, downloaded, bytes_total).await;
                     return Ok(());
                 }
-                chunk_outcome = tokio::time::timeout(Duration::from_secs(45), stream.next()) => {
+                chunk_outcome = tokio::time::timeout(chunk_timeout, stream.next()) => {
                     match chunk_outcome {
                         Ok(Some(chunk_res)) => chunk_res.map_err(|_| DownloadError::Network)?,
                         Ok(None) => break,
                         Err(_) => {
-                            tracing::warn!(job_id = %job.id, "Download chunk read timed out after 45s of silence");
+                            tracing::warn!(job_id = %job.id, timeout_secs = chunk_timeout.as_secs(), "Download chunk read timed out");
                             let _ = file.flush().await;
                             return Err(DownloadError::Timeout);
                         }
@@ -3592,6 +3633,7 @@ pub async fn resolve_stream_to_download_url(
         StreamSource::Torrent {
             info_hash,
             file_idx,
+            announce,
             ..
         } => {
             let server_base = streaming_server_url
@@ -3603,8 +3645,8 @@ pub async fn resolve_stream_to_download_url(
             let create_url = format!("{server_trimmed}/{info_hash_hex}/create");
             let _ = client
                 .post(&create_url)
-                .json(&serde_json::json!({}))
-                .timeout(Duration::from_secs(3))
+                .json(&serde_json::json!({ "announce": announce }))
+                .timeout(Duration::from_secs(5))
                 .send()
                 .await;
 
@@ -3620,7 +3662,20 @@ pub async fn resolve_stream_to_download_url(
                     let idx = file_idx
                         .map(|i| i.to_string())
                         .unwrap_or_else(|| "0".to_string());
-                    Some(format!("{server_trimmed}/{info_hash_hex}/{idx}"))
+                    let mut base = format!("{server_trimmed}/{info_hash_hex}/{idx}");
+                    if !announce.is_empty() {
+                        let query = announce
+                            .iter()
+                            .filter(|t| !t.trim().is_empty())
+                            .map(|t| format!("tr={}", url::form_urlencoded::byte_serialize(t.as_bytes()).collect::<String>()))
+                            .collect::<Vec<_>>()
+                            .join("&");
+                        if !query.is_empty() {
+                            base.push('?');
+                            base.push_str(&query);
+                        }
+                    }
+                    Some(base)
                 })
         }
         _ => None,

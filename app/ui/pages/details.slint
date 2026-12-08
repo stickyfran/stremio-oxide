@@ -1160,8 +1160,11 @@ export component DetailsPage inherits Rectangle {
                 root.download-modal-open = false;
                 root.download-modal-replace-active = false;
             } else if action == "download" && root.streams.length > 0 {
+                root.downloading-stream-id = root.download-modal-selection-id != ""
+                    ? root.download-modal-selection-id
+                    : root.streams[0].id;
                 root.start-download(
-                    root.download-modal-selection-id != "" ? root.download-modal-selection-id : root.streams[0].id,
+                    root.downloading-stream-id,
                     root.download-modal-scope,
                     root.active-season
                 );
