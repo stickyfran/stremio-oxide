@@ -125,6 +125,15 @@ fn main() -> anyhow::Result<()> {
             std::env::set_var("MIMALLOC_PURGE_DECOMMITS", "1");
         }
     }
+    for var in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
+        if let Some(val) = std::env::var_os(var)
+            && !std::path::Path::new(&val).exists()
+        {
+            unsafe {
+                std::env::remove_var(var);
+            }
+        }
+    }
 
     if crash_handler::run_helper_from_args()? {
         return Ok(());
