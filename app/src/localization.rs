@@ -60,9 +60,50 @@ pub enum MessageKey {
     ActionCancel,
     ActionReveal,
     ActionSelectProfile,
+    DownloadScopeEpisode,
+    DownloadScopeRemaining,
+    DownloadScopeSeason,
+    PlayerGoToStremio,
+    PlayerMiniExpand,
+    PlayerMiniClose,
+    SettingsAudioLanguageMode,
+    SettingsAudioPreferred1,
+    SettingsAudioPreferred2,
 }
 
 impl MessageKey {
+    pub const ALL: &'static [Self] = &[
+        Self::AppName,
+        Self::DownloadsTitle,
+        Self::DownloadsEmpty,
+        Self::DownloadCount,
+        Self::ProfilesTitle,
+        Self::ProfileVaultLocked,
+        Self::ProfileOwner,
+        Self::ProfileStandard,
+        Self::ProfileKids,
+        Self::StreamRankingSmart,
+        Self::StreamRankingQuality,
+        Self::StreamRankingSmallest,
+        Self::StreamRankingSeeders,
+        Self::StreamRankingOriginal,
+        Self::PlayerRetrying,
+        Self::PlayerCaptureSaved,
+        Self::ActionRetry,
+        Self::ActionCancel,
+        Self::ActionReveal,
+        Self::ActionSelectProfile,
+        Self::DownloadScopeEpisode,
+        Self::DownloadScopeRemaining,
+        Self::DownloadScopeSeason,
+        Self::PlayerGoToStremio,
+        Self::PlayerMiniExpand,
+        Self::PlayerMiniClose,
+        Self::SettingsAudioLanguageMode,
+        Self::SettingsAudioPreferred1,
+        Self::SettingsAudioPreferred2,
+    ];
+
     const fn as_str(self) -> &'static str {
         match self {
             Self::AppName => "app-name",
@@ -85,6 +126,15 @@ impl MessageKey {
             Self::ActionCancel => "action-cancel",
             Self::ActionReveal => "action-reveal",
             Self::ActionSelectProfile => "action-select-profile",
+            Self::DownloadScopeEpisode => "download-scope-episode",
+            Self::DownloadScopeRemaining => "download-scope-remaining",
+            Self::DownloadScopeSeason => "download-scope-season",
+            Self::PlayerGoToStremio => "player-go-to-stremio",
+            Self::PlayerMiniExpand => "player-mini-expand",
+            Self::PlayerMiniClose => "player-mini-close",
+            Self::SettingsAudioLanguageMode => "settings-audio-language-mode",
+            Self::SettingsAudioPreferred1 => "settings-audio-preferred-1",
+            Self::SettingsAudioPreferred2 => "settings-audio-preferred-2",
         }
     }
 }
@@ -237,5 +287,26 @@ mod tests {
         assert_eq!(english.count(MessageKey::DownloadCount, 1), "One download");
         let arabic = Localizer::new("ar");
         assert!(arabic.format_number(1234).contains('١'));
+    }
+
+    #[test]
+    fn all_bundled_locales_have_complete_key_parity() {
+        let locales = ["en-US", "es-ES", "pt-BR", "ar"];
+        for locale in locales {
+            let loc = Localizer::new(locale);
+            for &key in MessageKey::ALL {
+                let mut args = FluentArgs::new();
+                args.set("count", FluentValue::from(2));
+                args.set("attempt", FluentValue::from(1));
+                args.set("path", FluentValue::from("/tmp/frame.png"));
+                let rendered = format_message(&loc.primary, key, Some(&args))
+                    .unwrap_or_else(|| panic!("missing key {:?} in locale {locale}", key));
+                assert!(
+                    !rendered.trim().is_empty(),
+                    "empty translation for {:?} in locale {locale}",
+                    key
+                );
+            }
+        }
     }
 }
