@@ -423,15 +423,29 @@ pub fn setup_ui_callbacks(
             drop(model);
 
             let current_season = ui.get_detail_active_season();
+            let ui_episodes = ui.get_detail_episodes();
             let (current_ep_name, current_ep_num) = {
                 let active_ep_idx = ui.get_detail_active_episode_idx() as usize;
-                let episodes = ui.get_detail_episodes();
-                if let Some(ep) = episodes.iter().nth(active_ep_idx) {
+                if let Some(ep) = ui_episodes.iter().nth(active_ep_idx) {
                     (ep.title.to_string(), ep.episode_num)
                 } else {
                     (String::new(), 1)
                 }
             };
+            let ui_watched_pairs: std::collections::HashSet<(i32, i32)> = ui_episodes
+                .iter()
+                .filter(|ep| ep.is_watched)
+                .map(|ep| (ep.season, ep.episode_num))
+                .collect();
+            let ui_watched_ids: std::collections::HashSet<String> = ui_episodes
+                .iter()
+                .filter(|ep| ep.is_watched && !ep.id.is_empty())
+                .map(|ep| ep.id.to_string())
+                .collect();
+
+            // Immediate inline feedback before async resolution begins.
+            ui.set_detail_download_state("resolving".into());
+            ui.set_detail_download_progress(-1.0);
 
             let base_downloads_dir = crate::paths::get().downloads().to_path_buf();
             let title_folder = base_downloads_dir.join(crate::downloads::sanitize_filename(&detail_title));
@@ -485,7 +499,7 @@ pub fn setup_ui_callbacks(
                     });
                 };
 
-                if (scope == "season" || scope == "series") && is_series {
+                if (scope == "season_remaining" || scope == "season" || scope == "series") && is_series {
                     let mut aired_episodes = meta_item
                         .as_ref()
                         .map(|m| crate::downloads::collect_aired_episodes(m, &scope, target_season))
@@ -503,7 +517,7 @@ pub fn setup_ui_callbacks(
                         aired_episodes = cached
                             .into_iter()
                             .filter(|ep| {
-                                if scope == "season" {
+                                if scope == "season" || scope == "season_remaining" {
                                     ep.season == target_season
                                 } else {
                                     ep.season > 0
@@ -534,6 +548,38 @@ pub fn setup_ui_callbacks(
                                 .unwrap_or_default(),
                             title: current_ep_name.clone(),
                         });
+                    }
+
+                    // Merge local watched DB states with Core UI watched states.
+                    let mut watched_ids = ui_watched_ids;
+                    let local_watched = crate::downloads::watched_states().await;
+                    for (vid, (is_watched, _)) in local_watched {
+                        if is_watched {
+                            watched_ids.insert(vid);
+                        }
+                    }
+                    aired_episodes = crate::downloads::filter_season_download_episodes(
+                        aired_episodes,
+                        &scope,
+                        target_season,
+                        current_ep_num,
+                        &watched_ids,
+                        &ui_watched_pairs,
+                    );
+
+                    if aired_episodes.is_empty() {
+                        let weak_msg = ui_weak_inner.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_msg.upgrade() {
+                                ui.set_downloads_error(
+                                    "No hay episodios pendientes sin ver en esta temporada.".into(),
+                                );
+                                ui.set_detail_download_state("".into());
+                                ui.set_detail_download_progress(-1.0);
+                            }
+                        });
+                        crate::downloads::project_active_profile(ui_weak_inner).await;
+                        return;
                     }
 
                     let existing_jobs = crate::downloads::list_jobs(&profile_id)
@@ -777,6 +823,7 @@ pub fn setup_ui_callbacks(
                         }
                         crate::downloads::project_active_profile(ui_weak_inner.clone()).await;
 
+                        let mut omitted_episodes: Vec<String> = Vec::new();
                         for (idx, (ep, job, token)) in placeholders.into_iter().enumerate() {
                             if token.is_cancelled() {
                                 download_manager.unregister_resolver(&job.id).await;
@@ -900,6 +947,7 @@ pub fn setup_ui_callbacks(
                                     }
                                 }
                             } else {
+                                omitted_episodes.push(format!("T{}E{}", ep.season, ep.episode));
                                 download_manager
                                     .mark_job_failed(
                                         &job.id,
@@ -909,6 +957,18 @@ pub fn setup_ui_callbacks(
                             }
 
                             crate::downloads::project_active_profile(ui_weak_inner.clone()).await;
+                        }
+                        if !omitted_episodes.is_empty() {
+                            let summary = format!(
+                                "No se encontró stream elegible para: {}. El resto del lote continúa descargándose.",
+                                omitted_episodes.join(", ")
+                            );
+                            let weak_msg = ui_weak_inner.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_msg.upgrade() {
+                                    ui.set_downloads_error(summary.into());
+                                }
+                            });
                         }
                     }
                     return;

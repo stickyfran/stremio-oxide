@@ -468,6 +468,9 @@ export component MainWindow inherits Window {
     in-out property <string> downloads-error: "";
     in-out property <string> downloads-disk-usage: "";
     in-out property <int> downloads-active-count: 0;
+    in-out property <float> downloads-active-progress: -1.0;
+    in-out property <string> detail-download-state: "";
+    in-out property <float> detail-download-progress: -1.0;
     in-out property <string> downloads-speed-text: "";
     in-out property <string> downloads-current-text: "";
     in-out property <string> downloads-eta-text: "";
@@ -1810,6 +1813,7 @@ export component MainWindow inherits Window {
                     active-tab: root.effective-active-tab;
                     server-status: server-status;
                     downloads-active-count: root.downloads-active-count;
+                    downloads-active-progress: root.downloads-active-progress;
                     username: username;
                     avatar-letter: avatar-letter;
                     
@@ -2699,6 +2703,9 @@ export component MainWindow inherits Window {
                 details-manual-episode-selected(season, episode);
             }
             open-addons => { root.tab-changed(3); }
+            download-state <=> root.detail-download-state;
+            download-progress <=> root.detail-download-progress;
+            open-downloads => { root.tab-changed(7); }
             share-copy(url) => { details-share-copy(url); }
             share-social(platform, url) => { details-share-social(platform, url); }
             ranking-mode-changed(mode) => { details-ranking-mode-changed(mode); }
