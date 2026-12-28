@@ -822,6 +822,22 @@ pub fn setup(
 ) {
     ui.set_settings_interface_language_options(interface_language_options());
     ui.set_settings_audio_language_options(audio_language_options());
+    ui.set_settings_audio_language_mode(
+        if config.audio_language_mode.eq_ignore_ascii_case("preferred") {
+            "Preferred"
+        } else {
+            "Original"
+        }
+        .into(),
+    );
+    ui.set_settings_audio_preferred_language_2(
+        if config.audio_preferred_language_2.trim().is_empty() {
+            "Original".to_owned()
+        } else {
+            language_display(&config.audio_preferred_language_2)
+        }
+        .into(),
+    );
     ui.set_settings_thumbnail_previews(config.thumbnail_previews_enabled);
     let omniphony_decoder_available =
         native_playback.is_some_and(NativePlaybackBridge::omniphony_decoder_available);
@@ -1447,13 +1463,49 @@ pub fn setup(
             });
         }
     });
+    ui.on_settings_change_audio_language_mode({
+        let runtime = runtime.clone();
+        move |value| {
+            let mode = if value.trim().eq_ignore_ascii_case("preferred") {
+                "preferred".to_owned()
+            } else {
+                "original".to_owned()
+            };
+            let mut cfg = crate::config::load_config();
+            cfg.audio_language_mode = mode.clone();
+            let pref1 = cfg.audio_preferred_language_1.clone();
+            crate::config::save_config(&cfg);
+            update_profile_settings(&runtime, |settings| {
+                if mode == "original" {
+                    settings.audio_language = None;
+                } else if !pref1.trim().is_empty() {
+                    settings.audio_language = Some(pref1.clone());
+                }
+            });
+        }
+    });
     ui.on_settings_change_audio_language({
         let runtime = runtime.clone();
         move |value| {
             let value = value.trim().to_owned();
+            let code = (!value.is_empty() && !value.eq_ignore_ascii_case("original"))
+                .then(|| language_code(&value));
+            let mut cfg = crate::config::load_config();
+            cfg.audio_preferred_language_1 = code.clone().unwrap_or_default();
+            crate::config::save_config(&cfg);
             update_profile_settings(&runtime, |settings| {
-                settings.audio_language = (!value.is_empty()).then(|| language_code(&value));
+                settings.audio_language = code.clone();
             });
+        }
+    });
+    ui.on_settings_change_audio_preferred_language_2({
+        move |value| {
+            let value = value.trim().to_owned();
+            let code = (!value.is_empty() && !value.eq_ignore_ascii_case("original"))
+                .then(|| language_code(&value));
+            let mut cfg = crate::config::load_config();
+            cfg.audio_preferred_language_2 = code.unwrap_or_default();
+            crate::config::save_config(&cfg);
         }
     });
     ui.on_settings_change_spatial_audio_mode({

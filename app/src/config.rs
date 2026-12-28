@@ -54,6 +54,17 @@ pub struct AppConfig {
     pub dns_provider: String,
     #[serde(default = "default_custom_dns")]
     pub custom_dns_server: String,
+    /// `"original"` (global default) or `"preferred"`.
+    #[serde(default = "default_audio_language_mode")]
+    pub audio_language_mode: String,
+    #[serde(default)]
+    pub audio_preferred_language_1: String,
+    #[serde(default)]
+    pub audio_preferred_language_2: String,
+}
+
+fn default_audio_language_mode() -> String {
+    "original".to_string()
 }
 
 fn default_dns_provider() -> String {
@@ -207,6 +218,9 @@ impl Default for AppConfig {
             trailer_autoplay: false,
             dns_provider: default_dns_provider(),
             custom_dns_server: default_custom_dns(),
+            audio_language_mode: default_audio_language_mode(),
+            audio_preferred_language_1: String::new(),
+            audio_preferred_language_2: String::new(),
         }
     }
 }

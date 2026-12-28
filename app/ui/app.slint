@@ -911,7 +911,9 @@ export component MainWindow inherits Window {
     in-out property <string> settings-seek-short-duration: "3";
     in-out property <string> settings-next-video-popup-duration: "35";
     in-out property <string> settings-external-player: "";
+    in-out property <string> settings-audio-language-mode: "Original";
     in-out property <string> settings-audio-language: "Original";
+    in-out property <string> settings-audio-preferred-language-2: "Original";
     in-out property <[string]> settings-audio-language-options: [];
     in-out property <string> settings-spatial-audio-mode: "Disabled";
     in-out property <string> settings-spatial-audio-status: "Spatial audio disabled";
@@ -996,7 +998,9 @@ export component MainWindow inherits Window {
     callback settings-change-seek-short-duration(string);
     callback settings-change-next-video-popup-duration(string);
     callback settings-change-external-player(string);
+    callback settings-change-audio-language-mode(string);
     callback settings-change-audio-language(string);
+    callback settings-change-audio-preferred-language-2(string);
     callback settings-change-spatial-audio-mode(string);
     callback settings-change-omniphony-string(string, string);
     callback settings-change-omniphony-number(string, float);
@@ -2228,7 +2232,9 @@ export component MainWindow inherits Window {
                         seek-short-duration: settings-seek-short-duration;
                         next-video-popup-duration: settings-next-video-popup-duration;
                         external-player: settings-external-player;
+                        audio-language-mode: settings-audio-language-mode;
                         audio-language: settings-audio-language;
+                        audio-preferred-language-2: settings-audio-preferred-language-2;
                         audio-language-options: settings-audio-language-options;
                         spatial-audio-mode: settings-spatial-audio-mode;
                         spatial-audio-status: settings-spatial-audio-status;
@@ -2350,7 +2356,9 @@ export component MainWindow inherits Window {
                         change-seek-short-duration(val) => { settings-change-seek-short-duration(val); }
                         change-next-video-popup-duration(val) => { settings-change-next-video-popup-duration(val); }
                         change-external-player(val) => { settings-change-external-player(val); }
+                        change-audio-language-mode(val) => { settings-change-audio-language-mode(val); }
                         change-audio-language(val) => { settings-change-audio-language(val); }
+                        change-audio-preferred-language-2(val) => { settings-change-audio-preferred-language-2(val); }
                         change-spatial-audio-mode(val) => { settings-change-spatial-audio-mode(val); }
                         change-omniphony-string(key, val) => { settings-change-omniphony-string(key, val); }
                         change-omniphony-number(key, val) => { settings-change-omniphony-number(key, val); }
