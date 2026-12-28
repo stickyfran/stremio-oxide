@@ -1588,6 +1588,8 @@ impl NativePlaybackBridge {
             session.begin_subtitle_source();
             session.last_time = 0;
             session.last_paused = None;
+            session.pending_pause_restore = None;
+            session.stream_switch_position = None;
             session.local_watch_target = watch_video_id
                 .as_ref()
                 .map(|id| (id.clone(), url.clone()));
@@ -1628,6 +1630,7 @@ impl NativePlaybackBridge {
             self.controller
                 .send(PlaybackCommand::SetAbLoop { a: None, b: None }),
         );
+        tracing::info!(generation, "dispatching MPV load for local file");
         log_command(self.controller.send(PlaybackCommand::Load {
             url,
             start_at: None,
@@ -2053,6 +2056,11 @@ impl NativePlaybackBridge {
                     .send(PlaybackCommand::SetAbLoop { a: None, b: None }),
             );
             self.thumbnails.begin_load(generation);
+            tracing::info!(
+                generation,
+                ?start_at,
+                "dispatching MPV load for stream"
+            );
             send_or_show(
                 &self.controller,
                 PlaybackCommand::Load {
@@ -4083,16 +4091,21 @@ fn handle_event(
                     session.on_file_loaded(),
                 )
             };
-            tracing::info!(?load_elapsed_ms, "MPV file loaded");
+            let target_paused = pause_restore.unwrap_or(false);
+            tracing::info!(
+                generation,
+                ?load_elapsed_ms,
+                ?pause_restore,
+                target_paused,
+                "MPV file loaded; applying playback pause state"
+            );
             if let Some(source) = thumbnail_source {
                 thumbnails.prewarm(source);
             }
             restore_stream_state(core, controller, ui);
             if let Some(controller) = controller.get() {
                 send_external_subtitles(controller, pending_subtitles, ui);
-            }
-            if let (Some(controller), Some(paused)) = (controller.get(), pause_restore) {
-                log_command(controller.send(PlaybackCommand::SetPaused(paused)));
+                log_command(controller.send(PlaybackCommand::SetPaused(target_paused)));
             }
             // Binge/autoplay advances episodes with no user interaction, so the
             // UI-side activity hooks never fire to reclaim keyboard focus. Anchor

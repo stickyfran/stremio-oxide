@@ -130,6 +130,7 @@ export component MediaCardGridRow inherits Rectangle {
     in property <length> card-height:
         (root.card-width - 2 * root.unit) * Theme.poster-shape-ratio + 6 * root.unit;
     in property <length> spacing: 0.5 * root.unit;
+    in property <bool> show-close-button: false;
     in property <bool> enable-lazy-loading: false;
     in property <bool> library-context-menu: false;
     in property <bool> continue-watching-context-menu: false;
@@ -183,6 +184,7 @@ export component MediaCardGridRow inherits Rectangle {
         show-watched-context-action: root.show-watched-context-action;
         enable-hover-preview: root.enable-hover-preview;
         hover-preview-delay: root.hover-preview-delay;
+        show-close-button: root.show-close-button;
         show-play-button: card-item.can-play;
         clicked => {
             root.item-selected(card-item.id, card-item.media-type, card-item.video-id);
@@ -190,6 +192,7 @@ export component MediaCardGridRow inherits Rectangle {
         double-clicked => {
             root.item-activated(card-item.id, card-item.media-type, card-item.video-id);
         }
+        remove-clicked => { root.dismiss-requested(card-item.id); }
         poster-requested(url) => { root.poster-requested(url); }
         context-requested(x, y) => {
             if (!root.library-context-menu) {

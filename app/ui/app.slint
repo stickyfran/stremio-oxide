@@ -2511,6 +2511,7 @@ export component MainWindow inherits Window {
             change-volume(val) => { root.preview-drawer-change-volume(val); }
             change-speed(val) => { root.preview-drawer-change-speed(val); }
             maximize-requested => { root.preview-drawer-maximize(); }
+            close-requested => { root.hover-preview-close(); }
             seek-relative(offset) => { root.hover-preview-seek(offset); }
             seek-progress(val) => { root.preview-drawer-seek-progress(val); }
             toggle-library-requested => { root.hover-preview-toggle-library(); }

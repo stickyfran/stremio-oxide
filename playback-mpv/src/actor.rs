@@ -1392,7 +1392,12 @@ fn handle_command(
             };
             sink(PlaybackEvent::State(Arc::new(state.clone())));
             let file_options = load_file_options(&url, start_at);
-            set_optional_double(client, "ab-loop-a", None)
+            // `pause` is a player-wide MPV property that survives `stop` and
+            // `loadfile`. Clear it before loading so a newly opened title
+            // always begins playing instead of inheriting a prior pause state.
+            client
+                .set_flag("pause", false)
+                .and_then(|()| set_optional_double(client, "ab-loop-a", None))
                 .and_then(|()| set_optional_double(client, "ab-loop-b", None))
                 .and_then(|()| match file_options {
                     Some(options) => client.command_async(
