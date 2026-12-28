@@ -1609,6 +1609,7 @@ impl NativePlaybackBridge {
             session.playback_generation
         };
         navigation.dispatch_and_project(ui, NavigationIntent::OpenPlayer);
+        ui.set_player_mini_active(false);
         ui.set_player_title(title.into());
         ui.set_player_stream_name("Descargado (Local)".into());
         ui.set_player_show_episode_streams(false);
@@ -2079,6 +2080,7 @@ impl NativePlaybackBridge {
                     return;
                 }
                 if let Some(ui) = ui_for_update.upgrade() {
+                    ui.set_player_mini_active(false);
                     ui.set_player_error("".into());
                     ui.set_player_video_frame(slint::Image::default());
                     ui.set_player_has_video_frame(false);
@@ -3666,6 +3668,7 @@ impl NativePlaybackBridge {
                         pip_controller.borrow_mut().exit(window);
                     });
                     ui.set_player_pip_active(false);
+                    ui.set_player_mini_active(false);
                     navigation.dispatch_and_project(&ui, NavigationIntent::Back);
                     ui.set_player_active_episode_idx(index);
                     ui.set_detail_active_episode_idx(index);
@@ -3707,6 +3710,7 @@ impl NativePlaybackBridge {
                         pip_controller.borrow_mut().exit(window);
                     });
                     ui.set_player_pip_active(false);
+                    ui.set_player_mini_active(false);
                     navigation.dispatch_and_project(&ui, NavigationIntent::Back);
                     ui.invoke_close_player_menus();
                     // Never leave the player with the pointer hidden after exit.
@@ -6624,8 +6628,8 @@ pub(crate) fn set_player_cursor_hidden(ui: &MainWindow, hidden: bool) {
     if hidden && !ui.get_show_player() {
         return;
     }
-    if ui.get_player_pip_active() {
-        // Never hide cursor in Picture-in-Picture mode so resizing and controls remain accessible
+    if ui.get_player_pip_active() || ui.get_player_mini_active() {
+        // Never hide cursor in Picture-in-Picture or in-app mini-player mode so browsing and controls remain accessible
         if PLAYER_CURSOR_HIDDEN.load(Ordering::Relaxed) {
             let applied = ui
                 .window()

@@ -369,7 +369,7 @@ export component MainWindow inherits Window {
         : root.show-details;
     private property <bool> effective-show-player: root.debug-preview-enabled
         ? root.debug-preview-page == 8
-        : root.show-player;
+        : (root.show-player && !root.player-mini-active);
     private property <bool> show-auth-page: root.debug-preview-enabled
         ? root.debug-preview-page == -1
         : (root.auth-initialized && root.username == "");
@@ -822,6 +822,7 @@ export component MainWindow inherits Window {
     in-out property <bool> player-hdr-passthrough-available: false;
     in-out property <bool> player-hdr-plane-active: false;
     in-out property <bool> player-pip-active: false;
+    in-out property <bool> player-mini-active: false;
     in-out property <int> player-pip-cursor-left-nonce: 0;
     in-out property <string> player-video-format: "";
     in-out property <string> player-audio-format: "";
@@ -2926,7 +2927,17 @@ export component MainWindow inherits Window {
             toggle-episode-watched(video-id) => { player-toggle-episode-watched(video-id); }
             play-saved-episode(video-id) => { player-play-saved-episode(video-id); }
             toggle-fullscreen => { player-toggle-fullscreen(); }
-            close => { player-close(); }
+            minimize-to-app => {
+                if (root.is-fullscreen) {
+                    root.player-toggle-fullscreen();
+                }
+                root.player-mini-active = true;
+                root.tab-changed(0);
+            }
+            close => {
+                root.player-mini-active = false;
+                player-close();
+            }
             activity => {
                 player-activity();
                 // The overlay's sliders and menus pull keyboard focus when used
@@ -2938,6 +2949,163 @@ export component MainWindow inherits Window {
                 if (root.effective-show-player && !root.player-menu-open
                     && !app-shortcuts.has-focus) {
                     app-shortcuts.focus();
+                }
+            }
+        }
+
+        // In-app floating mini-player (PiP) when user returns to Stremio without stopping playback.
+        if (root.show-player && root.player-mini-active && !root.player-pip-active) : mini-player-overlay := Rectangle {
+            x: parent.width - self.width - 20px;
+            y: parent.height - self.height - 20px;
+            width: 340px;
+            height: 228px;
+            z: 1200;
+            border-radius: Theme.border-radius;
+            background: Theme.modal-background;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.background-dark-40;
+            clip: true;
+
+            VerticalLayout {
+                spacing: 0px;
+                padding: 0px;
+
+                // Video surface (click to expand back to full player)
+                Rectangle {
+                    height: 184px;
+                    background: #000000;
+                    clip: true;
+
+                    if (root.player-poster-image.width > 0 && !root.player-has-video-frame) : Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.player-poster-image;
+                        image-fit: cover;
+                        opacity: 0.55;
+                    }
+
+                    if (root.player-has-video-frame) : Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.player-video-frame;
+                        image-fit: contain;
+                    }
+
+                    TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.player-mini-active = false; }
+                    }
+                }
+
+                // Thin playback progress bar
+                Rectangle {
+                    height: 3px;
+                    background: Theme.primary-foreground.with-alpha(0.18);
+
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * max(0.0, min(1.0, root.player-progress));
+                        height: parent.height;
+                        background: Theme.primary-accent;
+                    }
+                }
+
+                // Compact control bar: Play/Pause, Title, Expand, Close
+                Rectangle {
+                    height: 41px;
+                    background: Theme.card-background;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        VerticalLayout {
+                            alignment: center;
+                            ButtonSurface {
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 15px;
+                                background: self.has-hover ? Theme.overlay-hover : Theme.overlay-color;
+                                accessible-name: root.player-paused ? @tr("PLAYER_PLAY" => "Play") : @tr("PLAYER_PAUSE" => "Pause");
+                                clicked => { root.player-toggle-pause(); }
+
+                                Image {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 15px;
+                                    height: 15px;
+                                    source: root.player-paused
+                                        ? @image-url("assets/images/icons/play.svg")
+                                        : @image-url("assets/images/icons/pause.svg");
+                                    colorize: Theme.primary-foreground;
+                                    image-fit: contain;
+                                }
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.player-title != "" ? root.player-title : @tr("PLAYER_MINI_TITLE" => "Reproduciendo");
+                            color: Theme.primary-foreground;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            ButtonSurface {
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 15px;
+                                background: self.has-hover ? Theme.overlay-hover : transparent;
+                                accessible-name: @tr("PLAYER_MINI_EXPAND" => "Expandir reproductor");
+                                clicked => { root.player-mini-active = false; }
+
+                                Image {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 15px;
+                                    height: 15px;
+                                    source: @image-url("assets/images/icons/maximize.svg");
+                                    colorize: Theme.primary-foreground;
+                                    image-fit: contain;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            ButtonSurface {
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 15px;
+                                background: self.has-hover ? Theme.warning.with-alpha(0.35) : transparent;
+                                accessible-name: @tr("PLAYER_MINI_CLOSE" => "Cerrar reproductor");
+                                clicked => {
+                                    root.player-mini-active = false;
+                                    root.player-close();
+                                }
+
+                                Image {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 14px;
+                                    height: 14px;
+                                    source: @image-url("assets/images/icons/close.svg");
+                                    colorize: Theme.primary-foreground;
+                                    image-fit: contain;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
