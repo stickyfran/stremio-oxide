@@ -553,8 +553,8 @@ pub fn setup_ui_callbacks(
                     // Merge local watched DB states with Core UI watched states.
                     let mut watched_ids = ui_watched_ids;
                     let local_watched = crate::downloads::watched_states().await;
-                    for (vid, (is_watched, _)) in local_watched {
-                        if is_watched {
+                    for (vid, state) in local_watched {
+                        if state.watched {
                             watched_ids.insert(vid);
                         }
                     }
