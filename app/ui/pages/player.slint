@@ -563,6 +563,7 @@ export component PlayerPage inherits Rectangle {
     callback mark-season-watched(int);
     callback toggle-episode-watched(string);
     callback toggle-fullscreen();
+    callback minimize-to-app();
     callback close();
     callback activity();
 
@@ -1219,10 +1220,21 @@ export component PlayerPage inherits Rectangle {
             clicked => { close(); }
         }
 
+        PlayerIconButton {
+            x: 80px;
+            y: 16px;
+            width: 56px;
+            height: 56px;
+            icon-size: 26px;
+            icon-source: @image-url("../assets/images/icons/home-outline.svg");
+            tooltip: @tr("PLAYER_GO_TO_STREMIO" => "Ir a pantalla de Stremio");
+            clicked => { minimize-to-app(); }
+        }
+
         HorizontalLayout {
-            x: 88px;
+            x: 148px;
             y: 0px;
-            width: max(0px, parent.width - 176px);
+            width: max(0px, parent.width - 236px);
             height: 88px;
             spacing: 12px;
             alignment: start;

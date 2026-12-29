@@ -9,6 +9,7 @@ export component NavTabButton inherits Rectangle {
     in property <bool> has-logo: false;
     in property <bool> selected: false;
     in property <int> badge-count: 0;
+    in property <float> progress: -1.0;
     in property <length> unit: Theme.root-font-size;
     callback clicked;
     callback double-clicked;
@@ -83,6 +84,42 @@ export component NavTabButton inherits Rectangle {
         }
     }
 
+    if (root.badge-count > 0) : Rectangle {
+        z: 14;
+        x: 0.7 * root.unit;
+        y: parent.height - 0.42 * root.unit;
+        width: parent.width - 1.4 * root.unit;
+        height: 0.24 * root.unit;
+        border-radius: self.height / 2;
+        background: Theme.primary-foreground.with-alpha(0.22);
+        clip: true;
+
+        Rectangle {
+            x: root.progress >= 0.0 ? 0px : (root.badge-pulse ? parent.width * 0.45 : 0px);
+            width: root.progress >= 0.0
+                ? parent.width * max(0.05, min(1.0, root.progress))
+                : parent.width * 0.55;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Theme.primary-accent;
+            animate x, width { duration: 400ms; easing: ease-out; }
+        }
+    }
+
+    if (root.badge-count > 0 && root.progress >= 0.0 && !(root.selected || button.has-hover)) : Text {
+        z: 12;
+        x: 0.3 * root.unit;
+        y: parent.height - 1.25 * root.unit;
+        width: parent.width - 0.6 * root.unit;
+        height: 0.85 * root.unit;
+        text: Math.round(root.progress * 100) + "%";
+        color: Theme.primary-accent;
+        font-size: 0.68 * root.unit;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
     if (root.selected || button.has-hover) : Text {
         z: 10;
         x: 0.5 * root.unit;
@@ -108,6 +145,7 @@ export component Sidebar inherits Rectangle {
     in property <length> unit: Theme.root-font-size;
     in property <string> server-status: "Offline";
     in property <int> downloads-active-count: 0;
+    in property <float> downloads-active-progress: -1.0;
     in property <string> username: "";
     in property <string> avatar-letter: "U";
 
@@ -201,6 +239,7 @@ export component Sidebar inherits Rectangle {
                 active-icon-source: @image-url("../assets/images/icons/download.svg");
                 selected: root.active-tab == 7;
                 badge-count: root.downloads-active-count;
+                progress: root.downloads-active-progress;
                 clicked => { root.change-tab(7); }
                 double-clicked => { root.tab-double-clicked(7); }
             }

@@ -483,6 +483,7 @@ export component LibraryPage inherits Rectangle {
                         spacing: 0.5 * root.unit;
                         library-context-menu: !root.local-mode;
                         continue-watching-context-menu: root.continue-watching-mode;
+                        show-close-button: root.continue-watching-mode;
                         enable-hover-preview: root.enable-hover-preview && !root.local-mode;
                         hover-preview-delay: root.hover-preview-delay;
                         hover-preview-requested(id, media-type, x, y, width, height) => {

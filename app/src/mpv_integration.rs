@@ -236,6 +236,112 @@ mod tests {
         assert!(session.take_pending_subtitles().is_empty());
         assert_eq!(session.on_file_loaded().len(), 1);
     }
+
+    fn audio_track(
+        id: &str,
+        language: Option<&str>,
+        title: Option<&str>,
+        default: bool,
+        original: bool,
+    ) -> playback_mpv::AudioTrack {
+        playback_mpv::AudioTrack {
+            id: id.to_owned(),
+            title: title.map(ToOwned::to_owned),
+            language: language.map(ToOwned::to_owned),
+            codec: None,
+            selected: false,
+            default,
+            original,
+        }
+    }
+
+    #[test]
+    fn audio_selection_defaults_to_original_language_with_fallback() {
+        let tracks = vec![
+            audio_track("1", Some("eng"), Some("English Dub"), true, false),
+            audio_track("2", Some("jpn"), Some("Japanese"), false, true),
+        ];
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &tracks,
+                &super::AudioLanguagePreference::Original,
+                Some("jpn,ja,japanese"),
+            ),
+            Some("2".to_owned())
+        );
+
+        // Missing metadata falls back to container `original`, then `default`, then first.
+        let no_orig_flag = vec![
+            audio_track("1", Some("fra"), Some("French"), false, false),
+            audio_track("2", Some("eng"), Some("English"), true, false),
+        ];
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &no_orig_flag,
+                &super::AudioLanguagePreference::Original,
+                None,
+            ),
+            Some("2".to_owned())
+        );
+
+        let no_default = vec![
+            audio_track("1", Some("fra"), None, false, false),
+            audio_track("2", Some("eng"), None, false, false),
+        ];
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &no_default,
+                &super::AudioLanguagePreference::Original,
+                None,
+            ),
+            Some("1".to_owned())
+        );
+    }
+
+    #[test]
+    fn audio_selection_respects_preferred_1_then_2_and_language_aliases() {
+        let tracks = vec![
+            audio_track("1", Some("eng"), Some("English"), true, false),
+            audio_track("2", Some("es-419"), Some("Español Latino"), false, false),
+            audio_track("3", Some("jpn"), Some("Japanese"), false, true),
+        ];
+        // Preferred 1 = "es" matches "es-419" / "lat".
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &tracks,
+                &super::AudioLanguagePreference::Preferred {
+                    primary: Some("es".to_owned()),
+                    secondary: Some("en".to_owned()),
+                },
+                Some("jpn"),
+            ),
+            Some("2".to_owned())
+        );
+        // Preferred 1 missing ("fra"), falls back to Preferred 2 ("eng").
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &tracks,
+                &super::AudioLanguagePreference::Preferred {
+                    primary: Some("fra".to_owned()),
+                    secondary: Some("eng".to_owned()),
+                },
+                Some("jpn"),
+            ),
+            Some("1".to_owned())
+        );
+        // Both Preferred 1 and 2 missing -> falls back to original ("jpn").
+        assert_eq!(
+            super::select_preferred_audio_track_id(
+                &tracks,
+                &super::AudioLanguagePreference::Preferred {
+                    primary: Some("fra".to_owned()),
+                    secondary: Some("deu".to_owned()),
+                },
+                Some("jpn"),
+            ),
+            Some("3".to_owned())
+        );
+    }
 }
 
 impl PlaybackEventInbox {
@@ -1588,6 +1694,8 @@ impl NativePlaybackBridge {
             session.begin_subtitle_source();
             session.last_time = 0;
             session.last_paused = None;
+            session.pending_pause_restore = None;
+            session.stream_switch_position = None;
             session.local_watch_target = watch_video_id
                 .as_ref()
                 .map(|id| (id.clone(), url.clone()));
@@ -1607,6 +1715,7 @@ impl NativePlaybackBridge {
             session.playback_generation
         };
         navigation.dispatch_and_project(ui, NavigationIntent::OpenPlayer);
+        ui.set_player_mini_active(false);
         ui.set_player_title(title.into());
         ui.set_player_stream_name("Descargado (Local)".into());
         ui.set_player_show_episode_streams(false);
@@ -1628,6 +1737,7 @@ impl NativePlaybackBridge {
             self.controller
                 .send(PlaybackCommand::SetAbLoop { a: None, b: None }),
         );
+        tracing::info!(generation, "dispatching MPV load for local file");
         log_command(self.controller.send(PlaybackCommand::Load {
             url,
             start_at: None,
@@ -2053,6 +2163,11 @@ impl NativePlaybackBridge {
                     .send(PlaybackCommand::SetAbLoop { a: None, b: None }),
             );
             self.thumbnails.begin_load(generation);
+            tracing::info!(
+                generation,
+                ?start_at,
+                "dispatching MPV load for stream"
+            );
             send_or_show(
                 &self.controller,
                 PlaybackCommand::Load {
@@ -2071,6 +2186,7 @@ impl NativePlaybackBridge {
                     return;
                 }
                 if let Some(ui) = ui_for_update.upgrade() {
+                    ui.set_player_mini_active(false);
                     ui.set_player_error("".into());
                     ui.set_player_video_frame(slint::Image::default());
                     ui.set_player_has_video_frame(false);
@@ -3658,6 +3774,7 @@ impl NativePlaybackBridge {
                         pip_controller.borrow_mut().exit(window);
                     });
                     ui.set_player_pip_active(false);
+                    ui.set_player_mini_active(false);
                     navigation.dispatch_and_project(&ui, NavigationIntent::Back);
                     ui.set_player_active_episode_idx(index);
                     ui.set_detail_active_episode_idx(index);
@@ -3699,6 +3816,7 @@ impl NativePlaybackBridge {
                         pip_controller.borrow_mut().exit(window);
                     });
                     ui.set_player_pip_active(false);
+                    ui.set_player_mini_active(false);
                     navigation.dispatch_and_project(&ui, NavigationIntent::Back);
                     ui.invoke_close_player_menus();
                     // Never leave the player with the pointer hidden after exit.
@@ -4083,16 +4201,22 @@ fn handle_event(
                     session.on_file_loaded(),
                 )
             };
-            tracing::info!(?load_elapsed_ms, "MPV file loaded");
+            let target_paused = pause_restore.unwrap_or(false);
+            tracing::info!(
+                generation,
+                ?load_elapsed_ms,
+                ?pause_restore,
+                target_paused,
+                "MPV file loaded; applying playback pause state"
+            );
             if let Some(source) = thumbnail_source {
                 thumbnails.prewarm(source);
             }
-            restore_stream_state(core, controller, ui);
+            let current_audio_tracks = read_state(state_slot).audio_tracks.clone();
+            restore_stream_state(core, controller, ui, &current_audio_tracks);
             if let Some(controller) = controller.get() {
                 send_external_subtitles(controller, pending_subtitles, ui);
-            }
-            if let (Some(controller), Some(paused)) = (controller.get(), pause_restore) {
-                log_command(controller.send(PlaybackCommand::SetPaused(paused)));
+                log_command(controller.send(PlaybackCommand::SetPaused(target_paused)));
             }
             // Binge/autoplay advances episodes with no user interaction, so the
             // UI-side activity hooks never fire to reclaim keyboard focus. Anchor
@@ -4975,6 +5099,159 @@ fn dispatch_state_to_core(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AudioLanguagePreference {
+    Original,
+    Preferred {
+        primary: Option<String>,
+        secondary: Option<String>,
+    },
+}
+
+fn canonical_language_group(raw: &str) -> Option<&'static str> {
+    let cleaned = raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    if cleaned.is_empty() || cleaned == "und" || cleaned == "unknown" {
+        return None;
+    }
+    let base = cleaned.split(['-', ' ', '(', ')', '/', ',']).next().unwrap_or("");
+    match cleaned.as_str() {
+        "es-419" | "es-mx" | "es-la" | "es-es" | "lat" | "latino" | "castellano"
+        | "español" | "espanol" => return Some("spa"),
+        "pt-br" | "pt-pt" | "brazilian" | "português" | "portugues" => return Some("por"),
+        "en-us" | "en-gb" => return Some("eng"),
+        "zh-cn" | "zh-tw" | "zh-hk" | "mandarin" | "cantonese" => return Some("zho"),
+        _ => {}
+    }
+    match base {
+        "en" | "eng" | "english" => Some("eng"),
+        "es" | "spa" | "spanish" | "lat" | "latino" | "castellano" | "español" | "espanol" => {
+            Some("spa")
+        }
+        "fr" | "fra" | "fre" | "french" | "français" | "francais" => Some("fra"),
+        "de" | "deu" | "ger" | "german" | "deutsch" => Some("deu"),
+        "it" | "ita" | "italian" | "italiano" => Some("ita"),
+        "pt" | "por" | "portuguese" | "português" | "portugues" => Some("por"),
+        "ja" | "jpn" | "jp" | "japanese" => Some("jpn"),
+        "ko" | "kor" | "kr" | "korean" => Some("kor"),
+        "zh" | "zho" | "chi" | "chinese" | "mandarin" | "cantonese" => Some("zho"),
+        "ru" | "rus" | "russian" => Some("rus"),
+        "ar" | "ara" | "arabic" => Some("ara"),
+        "hi" | "hin" | "hindi" => Some("hin"),
+        "tr" | "tur" | "turkish" => Some("tur"),
+        "pl" | "pol" | "polish" => Some("pol"),
+        "sv" | "swe" | "swedish" => Some("swe"),
+        "no" | "nor" | "nb" | "nn" | "norwegian" => Some("nor"),
+        "da" | "dan" | "danish" => Some("dan"),
+        "nl" | "nld" | "dut" | "dutch" => Some("nld"),
+        _ => None,
+    }
+}
+
+fn track_matches_language(track: &playback_mpv::AudioTrack, target: &str) -> bool {
+    let target_canonical = canonical_language_group(target);
+    let target_lower = target.trim().to_ascii_lowercase();
+    if target_lower.is_empty() {
+        return false;
+    }
+
+    if let Some(ref lang) = track.language {
+        if let (Some(tc), Some(lc)) = (target_canonical, canonical_language_group(lang)) {
+            if tc == lc {
+                return true;
+            }
+        }
+        if lang.trim().eq_ignore_ascii_case(&target_lower) {
+            return true;
+        }
+    }
+
+    if let Some(ref title) = track.title {
+        let title_lower = title.to_ascii_lowercase();
+        for token in title_lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
+            if token.is_empty() {
+                continue;
+            }
+            if let (Some(tc), Some(tok_c)) = (target_canonical, canonical_language_group(token)) {
+                if tc == tok_c {
+                    return true;
+                }
+            }
+            if token == target_lower {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn pick_best_matching_track(
+    tracks: &[playback_mpv::AudioTrack],
+    target: &str,
+) -> Option<String> {
+    tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| track_matches_language(t, target))
+        .max_by_key(|(idx, t)| {
+            (
+                t.original as u8,
+                t.default as u8,
+                usize::MAX - *idx,
+            )
+        })
+        .map(|(_, t)| t.id.clone())
+}
+
+pub(crate) fn select_preferred_audio_track_id(
+    tracks: &[playback_mpv::AudioTrack],
+    preference: &AudioLanguagePreference,
+    original_language_hint: Option<&str>,
+) -> Option<String> {
+    if tracks.is_empty() {
+        return None;
+    }
+
+    let pick_original = || -> Option<String> {
+        if let Some(hint) = original_language_hint {
+            for candidate in hint.split(',') {
+                if let Some(id) = pick_best_matching_track(tracks, candidate) {
+                    return Some(id);
+                }
+            }
+        }
+        tracks.iter().find(|t| t.original).map(|t| t.id.clone())
+    };
+
+    let pick_fallback = || -> Option<String> {
+        tracks
+            .iter()
+            .find(|t| t.default)
+            .or_else(|| tracks.first())
+            .map(|t| t.id.clone())
+    };
+
+    match preference {
+        AudioLanguagePreference::Original => pick_original().or_else(pick_fallback),
+        AudioLanguagePreference::Preferred { primary, secondary } => {
+            if let Some(p) = primary.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(id) = pick_best_matching_track(tracks, p) {
+                    return Some(id);
+                }
+            }
+            if let Some(s) = secondary.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(id) = pick_best_matching_track(tracks, s) {
+                    return Some(id);
+                }
+            }
+            pick_original().or_else(pick_fallback)
+        }
+    }
+}
+
 fn expand_language_code(code: &str) -> String {
     let code_lower = code.to_lowercase();
     match code_lower.as_str() {
@@ -5081,6 +5358,7 @@ fn restore_stream_state(
     core: &Arc<Runtime<DesktopEnv, AppModel>>,
     controller: &Arc<OnceLock<PlaybackController>>,
     ui: &slint::Weak<MainWindow>,
+    audio_tracks: &[playback_mpv::AudioTrack],
 ) {
     let Some(controller) = controller.get() else {
         return;
@@ -5089,26 +5367,51 @@ fn restore_stream_state(
     let settings = model.as_ref().map(|m| m.ctx.profile.settings.clone());
     let stream_state = model.as_ref().and_then(|m| m.player.stream_state.clone());
 
-    let is_preferred_original = settings.as_ref().map_or(true, |s| {
-        s.audio_language.as_deref().is_none_or(|l| {
-            l.is_empty() || l.eq_ignore_ascii_case("original") || l.eq_ignore_ascii_case("auto")
-        })
+    let (audio_mode, pref_1, pref_2) = crate::config::with_config(|cfg| {
+        (
+            cfg.audio_language_mode.clone(),
+            cfg.audio_preferred_language_1.clone(),
+            cfg.audio_preferred_language_2.clone(),
+        )
     });
+    let inferred_original = model.as_deref().and_then(infer_original_audio_language);
+
+    let preference = if audio_mode.eq_ignore_ascii_case("preferred") {
+        let primary = if !pref_1.trim().is_empty() {
+            Some(pref_1)
+        } else {
+            settings.as_ref().and_then(|s| s.audio_language.clone()).filter(|l| {
+                !l.is_empty() && !l.eq_ignore_ascii_case("original") && !l.eq_ignore_ascii_case("auto")
+            })
+        };
+        let secondary = (!pref_2.trim().is_empty()).then_some(pref_2);
+        AudioLanguagePreference::Preferred { primary, secondary }
+    } else {
+        AudioLanguagePreference::Original
+    };
 
     if let Some(ref settings) = settings {
-        if is_preferred_original {
-            let inferred = model.as_deref().and_then(infer_original_audio_language);
-            if let Some(alang) = inferred {
-                log_command(controller.send(PlaybackCommand::SetAudioLanguage(alang)));
-            } else {
-                // When "Original" is chosen, leave alang empty so MPV's track selector picks
-                // the container's default or original track instead of forcing a dub!
-                log_command(controller.send(PlaybackCommand::SetAudioLanguage("".to_string())));
+        let mut alang_parts: Vec<String> = Vec::new();
+        match &preference {
+            AudioLanguagePreference::Original => {
+                if let Some(ref orig) = inferred_original {
+                    alang_parts.push(orig.clone());
+                }
             }
-        } else if let Some(ref audio_lang) = settings.audio_language {
-            let alang_expanded = expand_language_code(audio_lang);
-            log_command(controller.send(PlaybackCommand::SetAudioLanguage(alang_expanded)));
+            AudioLanguagePreference::Preferred { primary, secondary } => {
+                if let Some(p) = primary {
+                    alang_parts.push(expand_language_code(p));
+                }
+                if let Some(s) = secondary {
+                    alang_parts.push(expand_language_code(s));
+                }
+                if let Some(ref orig) = inferred_original {
+                    alang_parts.push(orig.clone());
+                }
+            }
         }
+        log_command(controller.send(PlaybackCommand::SetAudioLanguage(alang_parts.join(","))));
+
         if let Some(ref sub_lang) = settings.subtitles_language
             && sub_lang != "none"
             && !sub_lang.is_empty()
@@ -5117,6 +5420,12 @@ fn restore_stream_state(
             log_command(controller.send(PlaybackCommand::SetSubtitleLanguage(slang_expanded)));
         }
     }
+
+    let auto_audio_track_id = select_preferred_audio_track_id(
+        audio_tracks,
+        &preference,
+        inferred_original.as_deref(),
+    );
 
     if let Some(ref stream_state) = stream_state {
         if let Some(speed) = stream_state.playback_speed {
@@ -5130,6 +5439,8 @@ fn restore_stream_state(
                 }
             }
             log_command(controller.send(PlaybackCommand::SetAudioTrack(Some(audio.id.clone()))));
+        } else if let Some(track_id) = auto_audio_track_id {
+            log_command(controller.send(PlaybackCommand::SetAudioTrack(Some(track_id))));
         } else {
             log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
         }
@@ -5168,7 +5479,11 @@ fn restore_stream_state(
         }
     } else {
         // No previous stream state exists: apply core default language preferences directly
-        log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
+        if let Some(track_id) = auto_audio_track_id {
+            log_command(controller.send(PlaybackCommand::SetAudioTrack(Some(track_id))));
+        } else {
+            log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
+        }
         if let Some(ref settings) = settings {
             if !settings.subtitles_auto_select
                 || settings.subtitles_language.as_deref() == Some("none")
@@ -6611,8 +6926,8 @@ pub(crate) fn set_player_cursor_hidden(ui: &MainWindow, hidden: bool) {
     if hidden && !ui.get_show_player() {
         return;
     }
-    if ui.get_player_pip_active() {
-        // Never hide cursor in Picture-in-Picture mode so resizing and controls remain accessible
+    if ui.get_player_pip_active() || ui.get_player_mini_active() {
+        // Never hide cursor in Picture-in-Picture or in-app mini-player mode so browsing and controls remain accessible
         if PLAYER_CURSOR_HIDDEN.load(Ordering::Relaxed) {
             let applied = ui
                 .window()

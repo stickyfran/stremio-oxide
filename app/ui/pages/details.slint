@@ -82,6 +82,9 @@ export component DetailsPage inherits Rectangle {
     in-out property <string> active-stream-provider: "All";
     in-out property <string> active-stream-resolution: "Todas";
     in-out property <string> downloading-stream-id: "";
+    in-out property <string> download-state: "";
+    in-out property <float> download-progress: -1.0;
+    callback open-downloads;
     in-out property <string> ranking-mode: "Smart";
     in-out property <bool> show-filtered: false;
     in property <bool> loading: false;
@@ -885,10 +888,19 @@ export component DetailsPage inherits Rectangle {
                         thumbnail: stream.thumbnail;
                         progress: stream.progress;
                         is-downloading: root.downloading-stream-id == stream.id;
+                        download-state: (root.downloading-stream-id == stream.id || root.download-state != "") ? root.download-state : "";
+                        download-progress: root.download-progress;
                         play => { root.play-stream(stream.id); }
                         download => {
-                            if (!root.is-series) {
+                            if (root.download-state == "resolving"
+                                || root.download-state == "queued"
+                                || root.download-state == "downloading"
+                                || root.download-state == "completed") {
+                                root.open-downloads();
+                            } else if (!root.is-series) {
                                 root.downloading-stream-id = stream.id;
+                                root.download-state = "resolving";
+                                root.download-progress = -1.0;
                                 root.start-download(stream.id, "movie", -1);
                             } else {
                                 root.download-modal-selection-id = stream.id;
@@ -1153,7 +1165,7 @@ export component DetailsPage inherits Rectangle {
         }
         actions: [
             { id: "cancel", label: @tr("CANCEL" => "Cancelar"), icon: @image-url("../assets/images/icons/close.svg"), has-icon: false, enabled: true, primary: false },
-            { id: "download", label: root.download-modal-replace-active ? "Cambiar fuente" : @tr("DOWNLOAD" => "Descargar"), icon: @image-url("../assets/images/icons/download.svg"), has-icon: false, enabled: root.streams.length > 0, primary: true },
+            { id: "download", label: root.download-modal-replace-active ? @tr("CHANGE_SOURCE" => "Cambiar fuente") : @tr("DOWNLOAD" => "Descargar"), icon: @image-url("../assets/images/icons/download.svg"), has-icon: false, enabled: root.streams.length > 0, primary: true },
         ];
         action-triggered(action) => {
             if action == "cancel" {
@@ -1163,6 +1175,8 @@ export component DetailsPage inherits Rectangle {
                 root.downloading-stream-id = root.download-modal-selection-id != ""
                     ? root.download-modal-selection-id
                     : root.streams[0].id;
+                root.download-state = "resolving";
+                root.download-progress = -1.0;
                 root.start-download(
                     root.downloading-stream-id,
                     root.download-modal-scope,
@@ -1194,8 +1208,8 @@ export component DetailsPage inherits Rectangle {
                     Text {
                         horizontal-stretch: 1;
                         text: root.is-series
-                            ? "Se cancelará y reemplazará la descarga activa o pausada del alcance seleccionado, conservando los capítulos ya completados."
-                            : "Se cancelará la descarga actual de esta película y se iniciará con la nueva fuente elegida.";
+                            ? @tr("DOWNLOAD_REPLACE_SERIES_HINT" => "Se cancelará y reemplazará la descarga activa o pausada del alcance seleccionado, conservando los capítulos ya completados.")
+                            : @tr("DOWNLOAD_REPLACE_MOVIE_HINT" => "Se cancelará la descarga actual de esta película y se iniciará con la nueva fuente elegida.");
                         color: Theme.text-secondary;
                         font-size: 0.84 * root.unit;
                         vertical-alignment: center;
@@ -1205,7 +1219,7 @@ export component DetailsPage inherits Rectangle {
             }
 
             if (!root.is-series) : Text {
-                text: "Película completa · " + root.item-title;
+                text: @tr("DOWNLOAD_FULL_MOVIE_PREFIX" => "Película completa") + " · " + root.item-title;
                 color: Theme.text-secondary;
                 font-size: 0.9 * root.unit;
                 font-weight: 500;
@@ -1213,71 +1227,83 @@ export component DetailsPage inherits Rectangle {
             }
 
             if (root.is-series) : HorizontalLayout {
-                spacing: 0.8 * root.unit;
-                height: 3.2 * root.unit;
+                spacing: 0.65 * root.unit;
+                height: 3.4 * root.unit;
 
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: Theme.border-radius;
-                    background: root.download-modal-scope == "episode" ? Theme.overlay-hover : Theme.overlay-color;
+                    border-width: root.download-modal-scope == "episode" ? 1.5px : 1px;
+                    border-color: root.download-modal-scope == "episode" ? Theme.primary-accent : Theme.divider;
+                    background: root.download-modal-scope == "episode" ? Theme.primary-accent.with-alpha(0.22) : Theme.overlay-color;
                     TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.download-modal-scope = "episode"; }
                     }
                     Text {
-                        width: parent.width;
+                        width: parent.width - 0.8 * root.unit;
+                        x: 0.4 * root.unit;
                         height: parent.height;
-                        text: "Solo este capítulo";
+                        text: @tr("DOWNLOAD_SCOPE_EPISODE" => "Solo este episodio");
                         color: root.download-modal-scope == "episode" ? Theme.primary-foreground : Theme.text-secondary;
-                        font-size: 0.88 * root.unit;
+                        font-size: 0.84 * root.unit;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
 
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: Theme.border-radius;
-                    background: root.download-modal-scope == "season" ? Theme.overlay-hover : Theme.overlay-color;
+                    border-width: root.download-modal-scope == "season_remaining" ? 1.5px : 1px;
+                    border-color: root.download-modal-scope == "season_remaining" ? Theme.primary-accent : Theme.divider;
+                    background: root.download-modal-scope == "season_remaining" ? Theme.primary-accent.with-alpha(0.22) : Theme.overlay-color;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.download-modal-scope = "season_remaining"; }
+                    }
+                    Text {
+                        width: parent.width - 0.8 * root.unit;
+                        x: 0.4 * root.unit;
+                        height: parent.height;
+                        text: @tr("DOWNLOAD_SCOPE_REMAINING" => "Resto de la temporada (no vistos)");
+                        color: root.download-modal-scope == "season_remaining" ? Theme.primary-foreground : Theme.text-secondary;
+                        font-size: 0.82 * root.unit;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.border-radius;
+                    border-width: root.download-modal-scope == "season" ? 1.5px : 1px;
+                    border-color: root.download-modal-scope == "season" ? Theme.primary-accent : Theme.divider;
+                    background: root.download-modal-scope == "season" ? Theme.primary-accent.with-alpha(0.22) : Theme.overlay-color;
                     TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.download-modal-scope = "season"; }
                     }
                     Text {
-                        width: parent.width;
+                        width: parent.width - 0.8 * root.unit;
+                        x: 0.4 * root.unit;
                         height: parent.height;
-                        text: "Temporada " + root.active-season;
+                        text: @tr("DOWNLOAD_SCOPE_SEASON" => "Toda la temporada (incl. vistos)");
                         color: root.download-modal-scope == "season" ? Theme.primary-foreground : Theme.text-secondary;
-                        font-size: 0.88 * root.unit;
+                        font-size: 0.82 * root.unit;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    horizontal-stretch: 1;
-                    border-radius: Theme.border-radius;
-                    background: root.download-modal-scope == "series" ? Theme.overlay-hover : Theme.overlay-color;
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.download-modal-scope = "series"; }
-                    }
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "Toda la serie";
-                        color: root.download-modal-scope == "series" ? Theme.primary-foreground : Theme.text-secondary;
-                        font-size: 0.88 * root.unit;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
             }
 
-            if (root.is-series && (root.download-modal-scope == "season" || root.download-modal-scope == "series")) : Rectangle {
+            if (root.is-series && (root.download-modal-scope == "season_remaining" || root.download-modal-scope == "season")) : Rectangle {
                 height: batch-hint-layout.preferred-height;
                 border-radius: Theme.border-radius;
                 background: Theme.primary-accent.with-alpha(0.14);
@@ -1292,7 +1318,7 @@ export component DetailsPage inherits Rectangle {
 
                     Text {
                         horizontal-stretch: 1;
-                        text: "Se omitirán capítulos ya descargados o en curso. Para el resto se buscará automáticamente una fuente equivalente (con respaldo en otros addons si falta alguna).";
+                        text: @tr("DOWNLOAD_BATCH_HINT" => "Se omitirán capítulos ya descargados o en curso. Para el resto se buscará automáticamente una fuente equivalente (con respaldo en otros addons si falta alguna).");
                         color: Theme.text-secondary;
                         font-size: 0.82 * root.unit;
                         wrap: word-wrap;
@@ -1301,7 +1327,7 @@ export component DetailsPage inherits Rectangle {
             }
 
             Text {
-                text: "Selecciona una fuente de descarga (" + root.streams.length + " disponibles):";
+                text: @tr("DOWNLOAD_SELECT_SOURCE" => "Selecciona una fuente de descarga") + " (" + root.streams.length + "):";
                 color: Theme.text-primary;
                 font-size: 0.95 * root.unit;
                 font-weight: 600;

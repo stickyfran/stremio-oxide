@@ -1120,6 +1120,7 @@ static GLOBAL_DOWNLOAD_MANAGER: std::sync::OnceLock<Arc<DownloadManager>> =
 #[derive(Default)]
 struct DownloadActivity {
     count: usize,
+    progress: f32,
     speed_text: String,
     current_text: String,
     eta_text: String,
@@ -1142,7 +1143,10 @@ fn compute_activity(jobs: &[DownloadJob]) -> DownloadActivity {
         if let Some(sample) = ACTIVITY_SAMPLE.get() {
             *sample.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         }
-        return DownloadActivity::default();
+        return DownloadActivity {
+            progress: -1.0,
+            ..DownloadActivity::default()
+        };
     }
 
     let downloading: Vec<&DownloadJob> = active
@@ -1151,6 +1155,20 @@ fn compute_activity(jobs: &[DownloadJob]) -> DownloadActivity {
         .filter(|job| job.state == DownloadState::Downloading)
         .collect();
     let moved: u64 = downloading.iter().map(|job| job.bytes_downloaded).sum();
+    let known_total: u64 = downloading
+        .iter()
+        .filter_map(|job| job.bytes_total.filter(|&t| t > 0))
+        .sum();
+    let known_moved: u64 = downloading
+        .iter()
+        .filter(|job| job.bytes_total.is_some_and(|t| t > 0))
+        .map(|job| job.bytes_downloaded)
+        .sum();
+    let aggregate_progress = if known_total > 0 {
+        (known_moved as f64 / known_total as f64).clamp(0.0, 1.0) as f32
+    } else {
+        -1.0
+    };
     let remaining: u64 = downloading
         .iter()
         .filter_map(|job| job.bytes_total.map(|total| total.saturating_sub(job.bytes_downloaded)))
@@ -1213,6 +1231,7 @@ fn compute_activity(jobs: &[DownloadJob]) -> DownloadActivity {
 
     DownloadActivity {
         count: active.len(),
+        progress: aggregate_progress,
         speed_text,
         current_text,
         eta_text,
@@ -2019,12 +2038,50 @@ pub async fn project_active_profile_with_manager(
                 })
                 .collect();
 
+            // Project inline download state/progress for the currently open Details page.
+            let detail_title = ui.get_detail_title().to_string();
+            if !detail_title.is_empty() {
+                let is_series = ui.get_detail_is_series();
+                let mut matched_state = String::new();
+                let mut matched_progress: f32 = -1.0;
+                for item in &slint_items {
+                    if !item.title.as_str().eq_ignore_ascii_case(&detail_title)
+                        || item.is_series != is_series
+                    {
+                        continue;
+                    }
+                    if item.is_downloading {
+                        let status_lower = item.status.as_str().to_ascii_lowercase();
+                        if item.progress > 0.0 {
+                            matched_state = "downloading".to_owned();
+                            matched_progress = item.progress.clamp(0.0, 1.0);
+                        } else if status_lower.contains("cola") || status_lower.contains("queue") {
+                            matched_state = "queued".to_owned();
+                            matched_progress = -1.0;
+                        } else {
+                            matched_state = "resolving".to_owned();
+                            matched_progress = -1.0;
+                        }
+                    } else if item.can_play && item.progress >= 0.999 {
+                        matched_state = "completed".to_owned();
+                        matched_progress = 1.0;
+                    } else if item.has_failed {
+                        matched_state = "error".to_owned();
+                        matched_progress = -1.0;
+                    }
+                    break;
+                }
+                ui.set_detail_download_state(matched_state.into());
+                ui.set_detail_download_progress(matched_progress);
+            }
+
             ui.set_download_items(slint::ModelRc::new(slint::VecModel::from(slint_items)));
             ui.set_downloads_disk_usage(disk_text.into());
             if let Some(err) = error {
                 ui.set_downloads_error(err.into());
             }
             ui.set_downloads_active_count(activity.count as i32);
+            ui.set_downloads_active_progress(activity.progress);
             ui.set_downloads_speed_text(activity.speed_text.into());
             ui.set_downloads_current_text(activity.current_text.into());
             ui.set_downloads_eta_text(activity.eta_text.into());
@@ -2496,7 +2553,7 @@ impl DownloadManager {
         let source: DownloadSource =
             serde_json::from_slice(secret.expose()).map_err(|_| DownloadError::InvalidSource)?;
         let part_path = part_path(&job.destination);
-        let resume_from = tokio::fs::metadata(&part_path)
+        let mut resume_from = tokio::fs::metadata(&part_path)
             .await
             .map(|metadata| metadata.len())
             .unwrap_or_default();
@@ -2509,13 +2566,19 @@ impl DownloadManager {
                     || h.parse::<std::net::IpAddr>()
                         .is_ok_and(|ip| ip.is_loopback())
             });
+        let source_host = url::Url::parse(&source.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "<unknown>".to_owned());
         let chunk_timeout = if is_local_server {
             Duration::from_secs(240)
         } else {
             Duration::from_secs(45)
         };
 
-        let mut attempts = 0usize;
+        let mut http_attempts = 0usize;
+        let mut net_attempts = 0usize;
+        let mut range_reset_tried = false;
         let response = loop {
             let mut request = self.client.get(&source.url);
             for (name, value) in &source.headers {
@@ -2527,22 +2590,66 @@ impl DownloadManager {
             let resp = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),
-                resp = request.send() => resp.map_err(|_| DownloadError::Network)?,
+                resp = request.send() => match resp {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        net_attempts += 1;
+                        tracing::warn!(
+                            job_id = %job.id,
+                            host = %source_host,
+                            attempt = net_attempts,
+                            error = %err,
+                            "Download HTTP request failed"
+                        );
+                        if net_attempts < 3 && (err.is_timeout() || err.is_connect() || err.is_request()) {
+                            let backoff_secs = (net_attempts as u64) * 2;
+                            tokio::select! {
+                                biased;
+                                _ = cancellation.cancelled() => return Ok(()),
+                                _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                            }
+                            continue;
+                        }
+                        return Err(classify_reqwest_error(&err));
+                    }
+                },
             };
-            if resp.status() == StatusCode::SERVICE_UNAVAILABLE && attempts < 12 {
-                attempts += 1;
-                let retry_secs = resp
-                    .headers()
-                    .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-                    .unwrap_or(3)
-                    .clamp(1, 10);
-                tracing::debug!(
+
+            if resp.status() == StatusCode::RANGE_NOT_SATISFIABLE
+                && resume_from > 0
+                && !range_reset_tried
+            {
+                range_reset_tried = true;
+                tracing::warn!(
                     job_id = %job.id,
-                    attempt = attempts,
+                    host = %source_host,
+                    resume_from,
+                    "Server returned HTTP 416 for partial resume; resetting to byte 0"
+                );
+                resume_from = 0;
+                let _ = tokio::fs::remove_file(&part_path).await;
+                continue;
+            }
+
+            let retry_after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok());
+            if let Some(retry_secs) = retry_delay_for_http_status(
+                resp.status(),
+                is_local_server,
+                http_attempts,
+                retry_after,
+            ) {
+                http_attempts += 1;
+                tracing::warn!(
+                    job_id = %job.id,
+                    host = %source_host,
+                    status = resp.status().as_u16(),
+                    attempt = http_attempts,
                     retry_secs,
-                    "Streaming server returned 503 while resolving torrent metadata; retrying"
+                    is_local_server,
+                    "Transient HTTP status during download; retrying"
                 );
                 tokio::select! {
                     biased;
@@ -2554,6 +2661,12 @@ impl DownloadManager {
             break resp;
         };
         if !response.status().is_success() {
+            tracing::warn!(
+                job_id = %job.id,
+                host = %source_host,
+                status = response.status().as_u16(),
+                "Download failed with non-success HTTP status"
+            );
             return Err(DownloadError::HttpStatus(response.status().as_u16()));
         }
 
@@ -2642,10 +2755,19 @@ impl DownloadManager {
                 }
                 chunk_outcome = tokio::time::timeout(chunk_timeout, stream.next()) => {
                     match chunk_outcome {
-                        Ok(Some(chunk_res)) => chunk_res.map_err(|_| DownloadError::Network)?,
+                        Ok(Some(chunk_res)) => chunk_res.map_err(|err| {
+                            tracing::warn!(
+                                job_id = %job.id,
+                                host = %source_host,
+                                downloaded,
+                                error = %err,
+                                "Download stream chunk read failed"
+                            );
+                            classify_reqwest_error(&err)
+                        })?,
                         Ok(None) => break,
                         Err(_) => {
-                            tracing::warn!(job_id = %job.id, timeout_secs = chunk_timeout.as_secs(), "Download chunk read timed out");
+                            tracing::warn!(job_id = %job.id, host = %source_host, timeout_secs = chunk_timeout.as_secs(), "Download chunk read timed out");
                             let _ = file.flush().await;
                             return Err(DownloadError::Timeout);
                         }
@@ -2683,15 +2805,33 @@ impl DownloadManager {
             return Ok(());
         }
         update_progress(&job.id, DownloadState::Downloading, downloaded, bytes_total).await?;
-        file.flush().await.map_err(|_| DownloadError::Filesystem)?;
+        file.flush().await.map_err(|err| {
+            tracing::warn!(job_id = %job.id, error = %err, "Failed to flush partial download file");
+            DownloadError::Filesystem
+        })?;
         drop(file);
         if cancellation.is_cancelled() {
             let _ = update_bytes_only(&job.id, downloaded, bytes_total).await;
             return Ok(());
         }
+        if is_download_truncated(downloaded, bytes_total) {
+            tracing::warn!(
+                job_id = %job.id,
+                host = %source_host,
+                downloaded,
+                expected = bytes_total.unwrap_or(0),
+                "Download stream ended before reaching expected Content-Length; preserving .part for resume"
+            );
+            return Err(DownloadError::Reason(
+                "Descarga interrumpida antes de completarse. Reintentá para reanudar.".to_owned(),
+            ));
+        }
         tokio::fs::rename(&part_path, &job.destination)
             .await
-            .map_err(|_| DownloadError::Filesystem)?;
+            .map_err(|err| {
+                tracing::warn!(job_id = %job.id, error = %err, "Failed to rename completed download file");
+                DownloadError::Filesystem
+            })?;
         update_progress(&job.id, DownloadState::Completed, downloaded, bytes_total).await?;
         let _ = self.credentials.delete(&job.credential_ref).await;
         let _ = self.progress.send(Some(DownloadProgress {
@@ -3385,14 +3525,94 @@ pub struct EpisodeTarget {
     pub title: String,
 }
 
+fn retry_delay_for_http_status(
+    status: StatusCode,
+    is_local_server: bool,
+    attempts_so_far: usize,
+    retry_after_header: Option<&str>,
+) -> Option<u64> {
+    let parsed_retry_after = retry_after_header
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(1, 15));
+
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        let max_attempts = if is_local_server { 12 } else { 4 };
+        if attempts_so_far < max_attempts {
+            return Some(parsed_retry_after.unwrap_or(if is_local_server { 3 } else { 2 << attempts_so_far.min(3) }).clamp(1, 15));
+        }
+        return None;
+    }
+
+    if matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
+    ) && attempts_so_far < 4
+    {
+        return Some(
+            parsed_retry_after
+                .unwrap_or((2u64 << attempts_so_far.min(3)).min(15))
+                .clamp(1, 15),
+        );
+    }
+
+    None
+}
+
+fn is_download_truncated(downloaded: u64, bytes_total: Option<u64>) -> bool {
+    bytes_total.is_some_and(|total| total > 0 && downloaded < total)
+}
+
+fn classify_reqwest_error(err: &reqwest::Error) -> DownloadError {
+    if err.is_timeout() {
+        DownloadError::Timeout
+    } else if err.is_connect() {
+        DownloadError::Reason(
+            "No se pudo conectar con el servidor de descarga (verificá conexión o servidor P2P).".to_owned(),
+        )
+    } else if err.is_body() || err.is_decode() {
+        DownloadError::Reason(
+            "La conexión se cortó durante la transferencia. Reintentá para reanudar.".to_owned(),
+        )
+    } else {
+        DownloadError::Network
+    }
+}
+
+pub fn filter_season_download_episodes(
+    episodes: Vec<EpisodeTarget>,
+    scope: &str,
+    target_season: i32,
+    start_episode: i32,
+    watched_video_ids: &std::collections::HashSet<String>,
+    watched_pairs: &std::collections::HashSet<(i32, i32)>,
+) -> Vec<EpisodeTarget> {
+    let mut filtered: Vec<EpisodeTarget> = episodes
+        .into_iter()
+        .filter(|ep| match scope {
+            "episode" => ep.season == target_season && ep.episode == start_episode,
+            "season_remaining" => {
+                let is_watched = watched_pairs.contains(&(ep.season, ep.episode))
+                    || (!ep.video_id.is_empty() && watched_video_ids.contains(&ep.video_id));
+                ep.season == target_season && ep.episode >= start_episode && !is_watched
+            }
+            "season" => ep.season == target_season,
+            _ => ep.season > 0,
+        })
+        .collect();
+    filtered.sort_by_key(|ep| (ep.season, ep.episode));
+    filtered.dedup_by_key(|ep| (ep.season, ep.episode));
+    filtered
+}
+
 pub fn collect_aired_episodes(
     meta: &stremio_core::types::resource::MetaItem,
     scope: &str,
     target_season: i32,
 ) -> Vec<EpisodeTarget> {
     let now = chrono::Utc::now();
+    let season_scoped = scope == "season" || scope == "season_remaining" || scope == "episode";
     let matches_scope = |s: i32| -> bool {
-        if scope == "season" {
+        if season_scoped {
             s == target_season
         } else {
             s > 0
@@ -3429,7 +3649,7 @@ pub fn collect_aired_episodes(
                 let info = v.series_info.as_ref()?;
                 let s = info.season as i32;
                 let e = info.episode as i32;
-                if scope == "season" && s != target_season {
+                if season_scoped && s != target_season {
                     return None;
                 }
                 Some(EpisodeTarget {
@@ -3869,6 +4089,84 @@ mod tests {
             humanize_error_code("Mensaje personalizado"),
             "Mensaje personalizado"
         );
+    }
+
+    #[test]
+    fn test_retry_delay_for_http_status() {
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::SERVICE_UNAVAILABLE, true, 0, None),
+            Some(3)
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::SERVICE_UNAVAILABLE, true, 12, None),
+            None
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::SERVICE_UNAVAILABLE, false, 4, None),
+            None
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::TOO_MANY_REQUESTS, false, 0, Some("7")),
+            Some(7)
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::BAD_GATEWAY, false, 1, None),
+            Some(4)
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::NOT_FOUND, false, 0, None),
+            None
+        );
+        assert_eq!(
+            retry_delay_for_http_status(StatusCode::FORBIDDEN, false, 0, None),
+            None
+        );
+    }
+
+    #[test]
+    fn test_is_download_truncated() {
+        assert!(is_download_truncated(500, Some(1000)));
+        assert!(!is_download_truncated(1000, Some(1000)));
+        assert!(!is_download_truncated(1000, None));
+        assert!(!is_download_truncated(0, Some(0)));
+    }
+
+    #[test]
+    fn test_filter_season_download_episodes_handles_remaining_watched_and_specials() {
+        let eps = vec![
+            EpisodeTarget { season: 0, episode: 1, video_id: "tt1:0:1".into(), title: "Special".into() },
+            EpisodeTarget { season: 1, episode: 1, video_id: "tt1:1:1".into(), title: "Ep 1".into() },
+            EpisodeTarget { season: 1, episode: 2, video_id: "tt1:1:2".into(), title: "Ep 2".into() },
+            EpisodeTarget { season: 1, episode: 3, video_id: "tt1:1:3".into(), title: "Ep 3".into() },
+            EpisodeTarget { season: 1, episode: 4, video_id: "tt1:1:4".into(), title: "Ep 4".into() },
+            EpisodeTarget { season: 2, episode: 1, video_id: "tt1:2:1".into(), title: "S2E1".into() },
+        ];
+        let watched_ids: std::collections::HashSet<String> = ["tt1:1:3".to_owned()].into_iter().collect();
+        let watched_pairs: std::collections::HashSet<(i32, i32)> = [(1, 1)].into_iter().collect();
+
+        // Remaining from S1E2 skips S0, S1E1 (earlier), S1E3 (watched), and S2E1.
+        let rem = filter_season_download_episodes(eps.clone(), "season_remaining", 1, 2, &watched_ids, &watched_pairs);
+        let rem_nums: Vec<(i32, i32)> = rem.iter().map(|e| (e.season, e.episode)).collect();
+        assert_eq!(rem_nums, vec![(1, 2), (1, 4)]);
+
+        // Whole season includes watched episodes, excludes S0 and S2.
+        let whole = filter_season_download_episodes(eps.clone(), "season", 1, 2, &watched_ids, &watched_pairs);
+        let whole_nums: Vec<(i32, i32)> = whole.iter().map(|e| (e.season, e.episode)).collect();
+        assert_eq!(whole_nums, vec![(1, 1), (1, 2), (1, 3), (1, 4)]);
+
+        // Specials season (S0) stays isolated when explicitly selected.
+        let specials = filter_season_download_episodes(eps.clone(), "season_remaining", 0, 1, &watched_ids, &watched_pairs);
+        assert_eq!(specials.len(), 1);
+        assert_eq!((specials[0].season, specials[0].episode), (0, 1));
+
+        // Last episode unwatched vs watched.
+        let last_unwatched = filter_season_download_episodes(eps.clone(), "season_remaining", 1, 4, &watched_ids, &watched_pairs);
+        assert_eq!(last_unwatched.len(), 1);
+        assert_eq!(last_unwatched[0].episode, 4);
+
+        let all_watched: std::collections::HashSet<(i32, i32)> = [(1, 4)].into_iter().collect();
+        let last_watched = filter_season_download_episodes(eps, "season_remaining", 1, 4, &watched_ids, &all_watched);
+        assert!(last_watched.is_empty());
     }
 
     #[test]

@@ -42,6 +42,7 @@ export component TrailerHoverPopup inherits Rectangle {
     callback change-volume(float);
     callback change-speed(float);
     callback maximize-requested();
+    callback close-requested();
     callback play-requested();
     callback toggle-library-requested();
     callback seek-relative(float);
@@ -112,6 +113,7 @@ export component TrailerHoverPopup inherits Rectangle {
 
         private property <bool> pointer-inside: hover-area.has-hover
             || corner-fs-btn.has-hover
+            || corner-close-btn.has-hover
             || popup-scrubber-touch.has-hover
             || popup-scrubber-touch.pressed
             || popup-play-button.has-hover
@@ -153,28 +155,6 @@ export component TrailerHoverPopup inherits Rectangle {
                     height: parent.height;
                     source: root.frame;
                     image-fit: contain;
-                }
-
-                // Esquina derecha: Maximizar trailer
-                corner-fs-btn := ButtonSurface {
-                    x: parent.width - self.width - 8px;
-                    y: 8px;
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 14px;
-                    background: self.has-hover ? #ffffff35 : #0000008c;
-                    accessible-name: @tr("Watch trailer in full player");
-                    clicked => { root.maximize-requested(); }
-
-                    Image {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 14px;
-                        height: 14px;
-                        source: @image-url("../assets/images/icons/maximize.svg");
-                        colorize: #ffffff;
-                        image-fit: contain;
-                    }
                 }
 
                 // Buffering / unavailable indicator.
@@ -221,6 +201,51 @@ export component TrailerHoverPopup inherits Rectangle {
                             wrap: word-wrap;
                             overflow: elide;
                         }
+                    }
+                }
+
+                // Esquina derecha: Maximizar trailer + Cerrar preview
+                corner-fs-btn := ButtonSurface {
+                    x: parent.width - self.width - 42px;
+                    y: 8px;
+                    width: 28px;
+                    height: 28px;
+                    z: 20;
+                    border-radius: 14px;
+                    background: self.has-hover ? #ffffff35 : #0000008c;
+                    accessible-name: @tr("Watch trailer in full player");
+                    clicked => { root.maximize-requested(); }
+
+                    Image {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("../assets/images/icons/maximize.svg");
+                        colorize: #ffffff;
+                        image-fit: contain;
+                    }
+                }
+
+                corner-close-btn := ButtonSurface {
+                    x: parent.width - self.width - 8px;
+                    y: 8px;
+                    width: 28px;
+                    height: 28px;
+                    z: 20;
+                    border-radius: 14px;
+                    background: self.has-hover ? #ffffff35 : #0000008c;
+                    accessible-name: @tr("Close preview");
+                    clicked => { root.close-requested(); }
+
+                    Image {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("../assets/images/icons/close.svg");
+                        colorize: #ffffff;
+                        image-fit: contain;
                     }
                 }
 

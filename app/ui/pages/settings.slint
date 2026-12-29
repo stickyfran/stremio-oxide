@@ -236,7 +236,9 @@ export component SettingsPage inherits Rectangle {
     in-out property <color> subtitles-background-color: #00000000;
     in-out property <color> subtitles-outline-color: #000000ff;
     in-out property <bool> ass-subtitles-styling: false;
+    in-out property <string> audio-language-mode: "Original";
     in-out property <string> audio-language: "Original";
+    in-out property <string> audio-preferred-language-2: "None";
     in property <[string]> audio-language-options: [];
     in-out property <string> spatial-audio-mode: "Disabled";
     in property <string> spatial-audio-status: "Spatial audio disabled";
@@ -261,7 +263,9 @@ export component SettingsPage inherits Rectangle {
     private property <bool> subtitles-font-open: false;
     private property <bool> subtitles-size-open: false;
     private property <bool> subtitles-offset-open: false;
+    private property <bool> audio-language-mode-open: false;
     private property <bool> audio-language-open: false;
+    private property <bool> audio-language-2-open: false;
     private property <bool> spatial-audio-mode-open: false;
     private property <bool> omniphony-output-mode-open: false;
     private property <bool> omniphony-hrir-source-open: false;
@@ -316,7 +320,9 @@ export component SettingsPage inherits Rectangle {
     callback change-subtitles-background-color(color);
     callback change-subtitles-outline-color(color);
     callback change-ass-subtitles-styling(bool);
+    callback change-audio-language-mode(string);
     callback change-audio-language(string);
+    callback change-audio-preferred-language-2(string);
     callback change-spatial-audio-mode(string);
     callback change-omniphony-string(string, string);
     callback change-omniphony-number(string, float);
@@ -934,7 +940,25 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
-                        label: @tr("SETTINGS_DEFAULT_AUDIO_TRACK" => "Default Audio Track");
+                        label: @tr("SETTINGS_AUDIO_LANGUAGE_MODE" => "Idioma de audio");
+                        SelectField {
+                            width: 16 * root.unit;
+                            unit: root.unit;
+                            field-width: 16 * root.unit;
+                            value: root.audio-language-mode != "" ? root.audio-language-mode : "Original";
+                            options: ["Original", "Preferred"];
+                            open: root.audio-language-mode-open;
+                            toggle => { root.audio-language-mode-open = !root.audio-language-mode-open; }
+                            selected(value) => {
+                                root.audio-language-mode-open = false;
+                                root.audio-language-mode = value;
+                                root.change-audio-language-mode(value);
+                            }
+                        }
+                    }
+                    if (root.audio-language-mode != "Original") : SettingsOption {
+                        unit: root.unit;
+                        label: @tr("SETTINGS_AUDIO_PREFERRED_1" => "Idioma preferido 1");
                         SelectField {
                             width: 16 * root.unit;
                             unit: root.unit;
@@ -947,6 +971,24 @@ export component SettingsPage inherits Rectangle {
                                 root.audio-language-open = false;
                                 root.audio-language = value;
                                 root.change-audio-language(value);
+                            }
+                        }
+                    }
+                    if (root.audio-language-mode != "Original") : SettingsOption {
+                        unit: root.unit;
+                        label: @tr("SETTINGS_AUDIO_PREFERRED_2" => "Idioma preferido 2");
+                        SelectField {
+                            width: 16 * root.unit;
+                            unit: root.unit;
+                            field-width: 16 * root.unit;
+                            value: root.audio-preferred-language-2 != "" ? root.audio-preferred-language-2 : "Original";
+                            options: root.audio-language-options.length > 0 ? root.audio-language-options : (root.subtitles-language-options.length > 0 ? root.subtitles-language-options : root.interface-language-options);
+                            open: root.audio-language-2-open;
+                            toggle => { root.audio-language-2-open = !root.audio-language-2-open; }
+                            selected(value) => {
+                                root.audio-language-2-open = false;
+                                root.audio-preferred-language-2 = value;
+                                root.change-audio-preferred-language-2(value);
                             }
                         }
                     }
