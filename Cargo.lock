@@ -9123,7 +9123,7 @@ dependencies = [
 
 [[package]]
 name = "stremio-native"
-version = "0.104.5"
+version = "0.104.7"
 dependencies = [
  "anyhow",
  "arboard",
